@@ -4,6 +4,13 @@
 -- The tables live in their own schema, "tikit", which the web can't reach. The app can only call
 -- the tikit_ functions at the bottom, and each one checks the caller's private key first.
 
+-- The clock and the messenger behind reminders. Both come with Supabase.
+do $$ begin
+  create extension if not exists pg_cron;
+  create extension if not exists pg_net;
+exception when others then raise notice 'Reminders need pg_cron and pg_net: %', sqlerrm;
+end $$;
+
 create schema if not exists tikit;
 create sequence if not exists tikit.rev;
 
@@ -789,8 +796,6 @@ begin
   end if;
   if p_url like 'https://%' then
     begin
-      create extension if not exists pg_cron;
-      create extension if not exists pg_net;
       execute format('select cron.schedule(%L, %L, %L)', 'tikit-push', '*/15 * * * *',
         format('select net.http_post(url := %L, headers := %L::jsonb, body := %L::jsonb)', p_url, '{"Content-Type":"application/json"}', '{}'));
     exception when others then
