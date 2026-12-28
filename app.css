@@ -220,7 +220,7 @@ s { text-decoration-thickness: 1.5px; opacity: .75; }
 .duty-bar b { display: block; font-weight: 600; }
 .duty-bar span span { color: var(--fog); font-size: 15px; }
 .duty-bar .i:last-child { width: 20px; color: var(--fog); }
-.friend .duty-bar, .trip .duty-bar { margin: 28px 0 18px; }
+.friend .duty-bar, .trip .duty-bar { margin: 0 0 8px; }
 
 /* ---------- buttons ---------- */
 .dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: flex; justify-content: center; gap: 10px; padding: 34px var(--side) calc(16px + env(safe-area-inset-bottom, 0px)); background: linear-gradient(transparent, #000 58%); pointer-events: none; }
@@ -233,6 +233,12 @@ s { text-decoration-thickness: 1.5px; opacity: .75; }
 .big:active, .mid:active, .soft:active, .pill:active, .way:active { transform: scale(.96); }
 .big:disabled { opacity: .28; }
 .soft { background: var(--key); font-weight: 600; }
+/* Who can see a tab. It stays until everyone in it has joined. */
+.guest { display: flex; align-items: center; gap: 13px; margin: 0 0 8px; padding: 11px 11px 11px 15px; border-radius: 18px; background: var(--raised); }
+.guest p { flex: 1; }
+.guest b { display: block; font-weight: 600; text-wrap: balance; }
+.guest span { display: block; color: var(--fog); font-size: 15px; }
+
 .sheet .big, .sheet .soft, .gate .big { width: 100%; margin-top: 14px; }
 .sheet .soft { margin-top: 10px; }
 .soft .warn { width: 25px; height: 23px; }
@@ -441,6 +447,7 @@ dd { text-align: right; }
 .scanner .hint { text-align: center; margin-top: 14px; }
 .scanner .soft, label.soft { overflow: hidden; }
 .meet { text-align: center; }
+.meet .chips { justify-content: center; }
 .meet h2 { font-size: 26px; font-weight: 700; letter-spacing: -.03em; }
 .huge { width: 96px; height: 96px; font-size: 32px; margin: 4px auto 12px; }
 .bumper { position: relative; height: 176px; }
@@ -450,9 +457,9 @@ dd { text-align: right; }
 @keyframes knock-r { 0%, 100% { transform: translateX(78px) rotate(13deg); } 48%, 54% { transform: translateX(43px) rotate(0); } }
 .bumper.hit i { animation: none; transform: translateX(-43px); background: var(--out); transition: background .3s; }
 .bumper.hit i + i { transform: translateX(43px); background: var(--in); }
-.at { display: flex !important; align-items: center; height: 54px; margin: 0 !important; padding-left: 17px; border-radius: 17px; background: var(--key); font-size: 19px !important; }
+.at { color: var(--paper) !important; display: flex !important; align-items: center; height: 54px; margin: 0 !important; padding-left: 17px; border-radius: 17px; background: var(--key); font-size: 19px !important; }
 .at em { color: var(--fog) !important; font-weight: 400 !important; }
-.at input { padding-left: 2px; background: none; box-shadow: none !important; }
+.field .at input, .adder .at input { padding-left: 5px; background: none; box-shadow: none !important; }
 .at:focus-within { box-shadow: inset 0 0 0 2px var(--paper); }
 @media (prefers-reduced-motion: reduce) { .bumper i { transform: translateX(-43px); } .bumper i + i { transform: translateX(43px); } }
 
@@ -520,8 +527,13 @@ dd { text-align: right; }
 .adder { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .adder input { height: 48px; font-size: 17px; }
 .adder .pill { min-height: 48px; border-radius: 17px; }
+.adder .at { flex: 1; height: 48px; font-size: 17px !important; }
+.near { margin-top: 12px; }
 .url { padding: 13px 16px; border-radius: 16px; background: #0b0b0d; font-size: 15px; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
-.gate { display: flex; flex-direction: column; justify-content: center; text-align: center; padding-bottom: 14dvh; }
+.gate { display: flex; flex-direction: column; text-align: center; padding-top: calc(env(safe-area-inset-top, 0px) + 26px); padding-bottom: 14dvh; }
+.gate > :first-child { margin-top: auto; } /* centred when it fits, scrolls from the top when it doesn't */
+.gate > :last-child { margin-bottom: auto; }
+.gate[data-gate=home] { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 26px); }
 .gate h1 { font-size: 34px; font-weight: 720; letter-spacing: -.035em; line-height: 1.1; margin-bottom: 6px; }
 .gate .field { text-align: left; margin-top: 26px; }
 .gate .chips { justify-content: center; }
@@ -530,6 +542,18 @@ dd { text-align: right; }
 .logo .beam i:first-child { border-radius: 8px 0 0 8px; }
 .logo .beam i:last-child { border-radius: 0 8px 8px 0; }
 .logo .post { width: 17px; height: 74px; margin-top: -8px; background: var(--paper); border-radius: 0 0 8px 8px; }
+/* A corner of a Home Screen, with TIKIT landing on it. */
+.springs { display: flex; justify-content: center; gap: 24px; margin-bottom: 24px; }
+.springs i, .springs img { display: block; width: 72px; height: 72px; border-radius: 17px; }
+.springs i { background: var(--raised); }
+.springs img { box-shadow: 0 0 0 1px rgb(255 255 255 / .16); animation: land .7s var(--swing) .2s backwards; }
+.springs span { display: block; margin-top: 7px; font-size: 14px; }
+@keyframes land { from { transform: scale(1.7); opacity: 0; } }
+.bell { display: grid; place-items: center; width: 96px; height: 96px; margin: 0 auto 24px; border-radius: 50%; background: var(--raised); }
+.bell .i { width: 46px; height: 46px; }
+.gate .steps { text-align: left; margin: 22px 0 14px; }
+.gate .steps .i[data-i=more] { stroke-width: 3.4; }
+
 #toast { position: fixed; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 8px); z-index: 40; display: flex; align-items: center; gap: 14px; width: max-content; max-width: calc(100% - 32px); min-height: 48px; padding: 6px 20px; border-radius: 24px; background: var(--paper); color: #000; font-weight: 550; box-shadow: 0 8px 30px rgb(0 0 0 / .5); transform: translate(-50%, -70px); opacity: 0; pointer-events: none; transition: transform .45s var(--soft), opacity .2s; }
 #toast.on { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }
 #toast span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }

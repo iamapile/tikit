@@ -1,34 +1,60 @@
-// sw.js: opens TIKIT with no signal, and shows notifications.
-const CACHE = 'tikit-1';
+// sw.js: opens TIKIT straight away, with or without signal, keeps it up to date, and shows notifications.
 const SHELL = ['./', 'app.css', 'app.js', 'core.js', 'store.js', 'scan.js', 'people.js', 'icons.js', 'vendor/qrcode.js', 'config.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png'];
-const READER = ['vendor/tesseract.min.js', 'vendor/reader.js', 'vendor/worker.min.js', 'vendor/tesseract-core-simd-lstm.wasm.js', 'vendor/eng.txt', 'vendor/jsqr.js'];
+// The receipt reader is about 7 MB, so it's fetched once the app is up, and kept apart so that updates don't fetch it again.
+const READER = ['vendor/tesseract.min.js', 'vendor/reader.js', 'vendor/worker.min.js', 'vendor/tesseract-core-simd-lstm.wasm.js', 'vendor/eng.txt', 'vendor/jsqr.js'], BIG = 'tikit-reader';
 
+// The app lives in one of two boxes, a or b. An update goes into the spare one and takes over only once every file has
+// arrived, so a phone never runs half of one version and half of another.
+const WHICH = 'tikit-which';
+const box = async () => (await (await caches.open(WHICH)).match('box'))?.text();
+const same = async (a, b) => {
+  const [x, y] = (await Promise.all([a.arrayBuffer(), b.arrayBuffer()])).map(v => new Uint8Array(v));
+  return x.length === y.length && x.every((v, i) => v === y[i]);
+};
+let busy = null;
+const update = () => busy ||= (async () => { // says whether anything was new
+  const now = await box(), have = now && await caches.open('tikit-' + now);
+  const got = await Promise.all(SHELL.map(async f => [f, await fetch(f, { cache: 'no-cache' })]));
+  if (got.some(([, r]) => !r.ok)) return false;
+  if (have && !(await Promise.all(got.map(async ([f, r]) => { const old = await have.match(f); return old && same(old, r.clone()); }))).includes(false)) return false;
+  const next = now === 'a' ? 'b' : 'a';
+  await caches.delete('tikit-' + next);
+  const c = await caches.open('tikit-' + next);
+  await Promise.all(got.map(([f, r]) => c.put(f, r)));
+  await (await caches.open(WHICH)).put('box', new Response(next));
+  return true;
+})().catch(() => false).finally(() => { busy = null; });
+const tell = async fresh => { if (fresh) for (const c of await self.clients.matchAll({ type: 'window' })) c.postMessage({ fresh }); };
+
+let renewed = false;
 self.addEventListener('install', e => {
   self.skipWaiting();
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)));
+  e.waitUntil((async () => {
+    const had = await box();
+    renewed = await update() && !!had;
+    if (!await box()) throw new Error('no signal'); // try again next time
+  })());
 });
-self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
-});
-// The receipt reader is about 7 MB, so it's fetched once the app is up rather than holding up the first open.
+self.addEventListener('activate', e => e.waitUntil((async () => {
+  if (await caches.has('tikit-1')) { // how earlier versions kept things: carry the receipt reader over
+    const old = await caches.open('tikit-1'), big = await caches.open(BIG);
+    for (const f of READER) { const r = await old.match(f); if (r) await big.put(f, r); }
+    await caches.delete('tikit-1');
+  }
+  await self.clients.claim();
+  await tell(renewed);
+})()));
 self.addEventListener('message', e => {
-  if (e.data === 'reader') e.waitUntil(caches.open(CACHE).then(async c => { for (const f of READER) if (!await c.match(f)) await c.add(f).catch(() => { }); }));
+  if (e.data === 'reader') e.waitUntil(caches.open(BIG).then(async c => { for (const f of READER) if (!await c.match(f)) await c.add(f).catch(() => { }); }));
+  if (e.data === 'update') e.waitUntil(update().then(tell));
 });
 self.addEventListener('fetch', e => {
-  const u = new URL(e.request.url);
-  if (e.request.method !== 'GET' || u.origin !== location.origin) return;
-  if (u.pathname.includes('/vendor/')) {
-    e.respondWith(caches.match(e.request).then(hit => hit || fetch(e.request)));
-    return;
-  }
-  // Newest version when there's signal, last saved version when there isn't.
+  if (e.request.method !== 'GET' || !e.request.url.startsWith(self.registration.scope)) return;
   e.respondWith((async () => {
-    const c = await caches.open(CACHE), saved = await c.match(e.request, { ignoreSearch: true });
-    const fresh = fetch(e.request).then(r => { if (r.ok) c.put(e.request, r.clone()); return r; });
-    if (!saved) return fresh;
-    fresh.catch(() => { });
-    return Promise.race([fresh, new Promise(r => setTimeout(r, 1200, saved))]).catch(() => saved);
+    const now = await box();
+    return now && await (await caches.open('tikit-' + now)).match(e.request, { ignoreSearch: true }) || await (await caches.open(BIG)).match(e.request) || fetch(e.request);
   })());
+  if (e.request.mode === 'navigate') e.waitUntil(update().then(tell)); // opens from the phone first, then looks for a newer one
 });
 
 self.addEventListener('push', e => {

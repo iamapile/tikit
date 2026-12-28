@@ -44,7 +44,8 @@ export function save() {
   clearTimeout(saving);
   saving = setTimeout(() => keep('db', JSON.stringify(S.db)), 60);
 }
-addEventListener('pagehide', () => S.db && keep('db', JSON.stringify(S.db)));
+export const saveNow = () => S.db && keep('db', JSON.stringify(S.db));
+addEventListener('pagehide', saveNow);
 
 const blank = () => ({
   v: 1, me: { id: uuid(), key: secret(), person: uuid(), name: '', bank: '', joined: false },
@@ -82,6 +83,16 @@ export function act(...ops) {
   emit('act');
   sync();
 }
+function forget(t) {
+  const { tabs, entries } = S.db;
+  delete tabs[t.id];
+  for (const e of Object.values(entries)) if (e.tab === t.id) delete entries[e.id];
+}
+function swap(t, was, now) { // one place in a tab becomes another, along with everything on it
+  const { tabs, entries } = S.db, put = x => JSON.parse(JSON.stringify(x).replaceAll(was, now));
+  tabs[t.id] = put(t);
+  for (const e of Object.values(entries)) if (e.tab === t.id) entries[e.id] = put(e);
+}
 function local(op) {
   const { me, people, tabs, entries } = S.db, now = Date.now();
   const e = entries[op.id];
@@ -117,12 +128,23 @@ function local(op) {
       e.log = [...e.log || [], { at: now, by: me.id, did: op.t, rate: say.rate, every: say.every }];
       break;
     }
-    case 'ask': S.db.asked = [...S.db.asked || [], op.person]; break;
+    case 'homed': me.homed = true; break;
+    case 'leave': if (tabs[op.id]) forget(tabs[op.id]); break;
+    case 'ask': S.db.asked = [...new Set([...S.db.asked || [], op.person])]; break;
     case 'yes': S.db.asks = S.db.asks.filter(a => a.person !== op.person); break;
     case 'no': S.db.asks = (S.db.asks || []).filter(a => a.person !== op.person); S.db.asked = (S.db.asked || []).filter(p => p !== op.person); break;
     case 'scan': if (e) e.scanBy = op.who; break;
-    case 'link': if (people[op.person]) { people[op.person].name = nameOf(op.uid); people[op.person].uid = op.uid; } break;
-    case 'unlink': if (people[op.person]) { people[op.person].uid = null; people[op.person].by = me.id; } break;
+    case 'link': if (people[op.person]) { people[op.person].name = nameOf(op.uid); people[op.person].uid = op.uid; S.db.asked = (S.db.asked || []).filter(p => p !== op.person); } break;
+    case 'unlink': {
+      const uid = people[op.person]?.uid;
+      if (!uid) break;
+      people[op.as] = { id: op.as, name: people[op.person].name, uid: null, by: me.id };
+      for (const t of Object.values(tabs)) {
+        const was = t.by === me.id && !t.gone && t.members.find(m => people[m]?.uid === uid);
+        if (was) swap(t, was, op.as);
+      }
+      break;
+    }
   }
 }
 
@@ -130,9 +152,12 @@ function local(op) {
 async function rpc(name, args) {
   const headers = { apikey: CFG.key, 'Content-Type': 'application/json' };
   if (!CFG.key.startsWith('sb_')) headers.Authorization = 'Bearer ' + CFG.key;
-  const r = await fetch(CFG.url.replace(/\/+$/, '') + '/rest/v1/rpc/' + name, { method: 'POST', headers, body: JSON.stringify(args) });
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message || 'Could not reach the shared database');
-  return r.status === 204 ? null : r.json();
+  let r;
+  try { r = await fetch(CFG.url.replace(/\/+$/, '') + '/rest/v1/rpc/' + name, { method: 'POST', headers, body: JSON.stringify(args) }); }
+  catch { throw Object.assign(new Error('That needs signal'), { offline: true }); }
+  if (r.ok) return r.status === 204 ? null : r.json();
+  const e = await r.json().catch(() => ({}));
+  throw Object.assign(new Error(e.message || 'Could not reach the shared database'), { said: e.code === 'P0001' }); // P0001: the database is telling the person something
 }
 let busy = false, again = false, quiet = false;
 export async function sync() {
@@ -155,11 +180,15 @@ export async function sync() {
     }
     if (all) { const own = db.people[db.me.person]; db.people = own ? { [own.id]: own } : {}; db.tabs = {}; db.entries = {}; }
     for (const k of ['people', 'tabs', 'entries']) r[k].forEach(x => { db[k][x.id] = x; });
+    const lost = Object.values(db.tabs).filter(t => r.mine && !t.example && !r.mine.includes(t.id)); // you left, or your place moved to a new phone
+    lost.forEach(forget);
     db.cursor = r.cursor;
     db.me.name = r.name;
     db.me.bank = r.bank;
     db.me.handle = r.handle;
     db.me.card = r.card;
+    const settled = r.homed && !db.me.homed;
+    db.me.homed = r.homed;
     const askedFor = JSON.stringify([db.asks, db.asked]) !== JSON.stringify([r.asks, r.asked]);
     db.asks = r.asks;
     db.asked = r.asked;
@@ -167,7 +196,7 @@ export async function sync() {
     const was = S.live;
     S.live = ok = true;
     save();
-    if (askedFor || r.people.length || r.tabs.length || r.entries.length || sent.length || S.bad || !was) emit('sync');
+    if (askedFor || settled || lost.length || r.people.length || r.tabs.length || r.entries.length || sent.length || S.bad || !was) emit('sync');
     if (sent.length) poke();
     await sendPhotos();
   } catch {
@@ -203,16 +232,23 @@ export async function join(code, name, person) {
   if (r.ok) { me.name ||= name; me.joined = true; S.db.cursor = 0; save(); await sync(); }
   return r;
 }
-export async function start(name) {
+export async function start(name, handle) { // a new account
   const { me } = S.db;
-  const r = await rpc('tikit_start', { p_key: me.key, p_id: me.id, p_name: name });
+  const r = await rpc('tikit_start', { p_key: me.key, p_id: me.id, p_name: name, p_handle: handle || undefined });
   if (r.ok) {
     S.db.out = everything();
     me.joined = true;
+    me.handle = handle;
     S.db.cursor = 0;
     act({ t: 'person', id: me.person, name, self: true }, { t: 'me', name });
   }
-  return r.ok;
+  return r;
+}
+// The same person, opening TIKIT somewhere new with their own link.
+export function carryOn(id, key, name) {
+  Object.assign(S.db.me, { id, key, name, joined: true });
+  Object.assign(S.db, { people: {}, tabs: {}, entries: {}, cursor: 0, out: [] });
+  save();
 }
 // ---------- adding people ----------
 export const find = handle => rpc('tikit_find', { p_key: S.db.me.key, p_handle: handle });
@@ -229,7 +265,7 @@ export async function newCard() {
 }
 export async function meet(code, go, name) { // someone's code, scanned or bumped
   const { me } = S.db, r = await rpc('tikit_meet', { p_key: me.key, p_code: code, p_go: !!go, ...(go ? { p_id: me.id, p_name: name || me.name } : {}) });
-  if (go && r.ok) { me.name ||= name; me.joined = true; S.db.cursor = 0; save(); await sync(); }
+  if (go && r.ok && !r.wait) { me.name ||= name; me.joined = true; S.db.cursor = 0; save(); await sync(); }
   return r;
 }
 export const bump = ago => rpc('tikit_bump', { p_key: S.db.me.key, ...(ago === undefined ? {} : { p_ago: ago }) });
@@ -297,12 +333,12 @@ export async function getPhoto(id) {
 // ---------- notifications ----------
 export const canNotify = () => SHARED && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 export async function notify(on) {
+  if (on && await Notification.requestPermission() !== 'granted') return false; // first, because iPhones only ask straight after a tap
   const reg = await navigator.serviceWorker.ready, have = await reg.pushManager.getSubscription();
   if (!on) {
     if (have) { await rpc('tikit_phone', { p_key: S.db.me.key, p_sub: have.toJSON(), p_on: false }); await have.unsubscribe(); }
     return false;
   }
-  if (await Notification.requestPermission() !== 'granted') return false;
   const { key } = await (await fetch(CFG.url.replace(/\/+$/, '') + '/functions/v1/push?key', { headers: { apikey: CFG.key } })).json();
   const raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
   const sub = have || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });

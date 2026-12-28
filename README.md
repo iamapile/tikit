@@ -12,25 +12,28 @@ What you owe goes on the left of the T, what your friend owes goes on the right,
 
 **3. Join the two.** In Supabase press Connect and copy the Project URL and the publishable key. Put them between the quotes in [`config.js`](config.js) and save. The publishable key is meant to be public. Never put the secret key here.
 
-**4. Open it first.** Open your app in Safari and type your name. The first person in runs it, and everyone after that needs an invite link. Then go to Settings, "Put TIKIT on your Home Screen".
+**4. Open it.** Open your app in Safari and make your account. TIKIT then walks you through putting it on your Home Screen. Send the same address to friends, and they can each make their own account.
 
 **5. Turn on notifications (optional).** In Supabase open Edge Functions, choose "Deploy a new function", then "Via Editor". Name it `push`, replace the sample with everything from [`database/push.ts`](database/push.ts), and deploy. Then turn off JWT verification in that function's settings. Each person switches notifications on in TIKIT's Settings, from the Home Screen version.
 
 ## Good to know
 
-- **Adding people.** Everyone gets a username, which they can change in Settings.
-  - Type @username and that person gets a request. The tab reaches their phone when they accept.
-  - Scan their code, or let them scan yours, and the tab starts for both of you straight away. If they're new, their iPhone's camera can scan it too.
-  - Bump phones: both open Bump phones and knock them together, then check the name that comes up.
-  - Not on TIKIT? Use their name, and send them the invite link later.
-- **Who can see what.** You see only the tabs you're in, whether that's one-on-one or a group. An invite link or a code lets in whoever has it, so share it only with that friend. You can switch an old code off from My code.
+- **Accounts.** Anyone who has your app's address can make one. It takes a name and a username, and it starts empty. There's no password: an account lives on the phone it was made on, and the Home Screen icon opens it.
+- **Adding people.** Start a tab under any name you like and use it on your own for as long as you want. When you're ready, tap Invite on it.
+  - If they have TIKIT, type their username. The tab reaches their phone when they accept.
+  - If they don't, send them the link. It lets them make an account and opens the tab.
+  - Together right now? Scan their code, or let them scan yours. Or bump phones: both open Bump phones, knock them together, and both say yes.
+- **Who can see what.** You see only the tabs you're in, whether that's one-on-one or a group. A one-on-one link opens what you keep under that name, so send it only to that friend. A group link opens that group and nothing else. You can switch off an old code of yours from My code.
+- **Leaving.** You can leave a tab someone else started, from its three dots. It comes off your phone, and they keep their side of it.
 - **Changes.** Each line on a tab is a tik. Whoever added a tik can change or delete it, and everyone sees what changed. Anyone else can dispute it, which pauses it until it's sorted.
 - **Interest.** Either person on a tik can ask for interest on it, and it starts only when the other agrees on their own phone. It's added each week or month, on what's still owed. A dispute pauses it, changing the amount means agreeing again, and whoever is owed can stop it.
 - **Leaderboard.** Who tiks the least, who pays the fastest, who's the most generous. Paying back is timed from the oldest debt first, and covering something for the other person counts. Disputed tiks and interest don't count.
 - **Bank numbers.** Yours is in Settings. Friends you share a tab with see it when they go to pay you, and it isn't stored on their phones. A flag stays on the first screen until you add it.
 - **Reminders.** They go to whoever owes: one after a week, one a day for the next week, then two a day (10 am and 6 pm). The week starts as soon as someone owes, and starts again after each payment.
-- **New phone.** Open the friend's tab, press the three dots, choose "has a new phone", and send the invite link again.
+- **New phone.** Open the friend's tab, press the three dots, choose "has a new phone", and send them the link. They get back every tab you started with them.
 - **Receipts.** They're read on the phone itself, so it's free and works with no signal. Check the items before you save.
+- **Limits.** Because anyone can join, TIKIT takes at most 60 new accounts an hour, and stops taking photos and then new accounts before the free 500 MB is full. Friends with an invite link can still join when it's busy.
+- **Updates.** Phones pick up changes made here by themselves, usually the next time TIKIT is opened. If `database/setup.sql` changes, run it again in Supabase first. It's safe to run twice.
 - **Quiet weeks.** Supabase pauses a free project that nobody uses for a week. With step 5 done, the reminder clock normally keeps it awake. If it does pause, you can restore it from the Supabase dashboard for up to a year.
 
 ## What's in here
@@ -44,5 +47,5 @@ What you owe goes on the left of the T, what your friend owes goes on the right,
 | `people.js` | Your code, the code scanner and bumping phones |
 | `scan.js` | The receipt reader |
 | `vendor/` | Open-source parts: [Tesseract](https://github.com/naptha/tesseract.js) and [jsQR](https://github.com/cozmo/jsQR) (Apache 2.0), [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) (MIT) |
-| `sw.js` | Opening with no signal, and showing notifications |
+| `sw.js` | Opening with no signal, keeping up to date, and showing notifications |
 | `database/` | The shared database and the notification sender |
