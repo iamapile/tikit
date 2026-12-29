@@ -396,6 +396,7 @@ div.share { cursor: default; }
 .pad > .pickers { flex: none; flex-wrap: nowrap; margin: 10px calc(var(--side) * -1) 2px; padding: 0 var(--side); overflow: auto hidden; }
 .pad > .pickers .chip { background: var(--key); }
 .pad > .pickers .chip[aria-checked=true] { background: var(--paper); }
+.all-shared { flex: none; width: fit-content; margin: 8px auto 4px; }
 .paidby { flex: none; display: flex; align-items: center; gap: 8px; width: fit-content; min-height: 40px; margin: 2px auto 0; padding: 0 12px 0 5px; border-radius: 20px; background: var(--key); font-size: 16px; font-weight: 600; }
 .paidby .dot { width: 30px; height: 30px; font-size: 11px; }
 .paidby .i { width: 17px; height: 17px; }

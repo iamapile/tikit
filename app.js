@@ -660,6 +660,7 @@ function leftHtml(p) {
 // ---------- receipts ----------
 function dutyHtml() {
   const id = D.scanBy ||= D.payer, me = isMe(id), old = D.edit && S.db.entries[D.edit]?.scanBy;
+  if (D.items.length) return `<button class="big" data-do="type-items">See who had what</button><label class="soft">${icon('camera')}Scan it again<input type="file" id="receipt" data-in="receipt" accept="image/*"></label>`;
   const file = (cls, text) => `<label class="${cls}">${icon('camera')}${text}<input type="file" id="receipt" data-in="receipt" accept="image/*"></label>`;
   return `<div class="duty">${dot(id)}<p><b>${me ? 'You scan it' : `${esc(nameOf(id))} scans it`}</b><span>${id === D.payer ? `${me ? 'You' : esc(nameOf(id))} paid, so ${me ? 'you have' : 'they have'} the receipt` : 'Picked instead'}</span></p><button class="pill" data-do="who-scans">Change</button></div>
     ${me || old ? file('big', 'Scan the receipt') : `<button class="big" data-do="ask-scan">Ask ${esc(nameOf(id))} to scan it</button>${file('soft', 'I\u2019ve got it, scan it now')}`}
@@ -697,14 +698,14 @@ async function readFile(file) {
 function itemsHtml() {
   const p = plan(), sofar = C.itemShares(D.items), all = D.brush === 'all', set = shared(), every = set.length === party().length, group = party().length > 2;
   D.brush ||= mineIn(S.db.tabs[D.tab]);
-  const mine = i => all ? sameWho(i.who, set) : i.who.includes(D.brush);
+  const mine = i => all ? sameWho(i.who, set) : i.who.includes(D.brush), moved = D.items.filter(i => i.who.length > 1 && !sameWho(i.who, set)).length;
   const row = i => D.fix === i.id ? `<div class="item fixing"><input id="iname" data-in="iname" data-id="${i.id}" value="${esc(i.name)}" placeholder="Item" maxlength="40" aria-label="Item"><em>$</em><input id="icents" class="cost" data-in="icents" data-id="${i.id}" inputmode="decimal" value="${i.cents ? C.fromCents(i.cents) : ''}" placeholder="0" aria-label="Price"><button data-do="item-del" data-id="${i.id}" aria-label="Remove">${icon('bin')}</button><button data-do="fix" data-id="" aria-label="Done">${icon('tick')}</button></div>`
     : `<div class="item${i.who.length ? '' : ' free'}${mine(i) ? ' mine' : ''}"><button class="take" data-do="take" data-id="${i.id}" aria-pressed="${mine(i)}"><b>${esc(i.name || 'Item')}</b><span class="has">${i.who.length === party().length && i.who.length > 2 ? '<em>Everyone</em>' : i.who.map(dot).join('') || '<em>Nobody yet</em>'}</span><span class="price">${C.money(i.cents)}</span></button><button class="fix" data-do="fix" data-id="${i.id}" aria-label="Change ${esc(i.name)}">${icon('pen')}</button></div>`;
   return `<header class="top"><button class="link" data-do="to-split">Back</button><h2>Who had what?</h2><span class="sum">${C.money(cents())}</span></header>
     <button class="paidby" data-do="who-paid">${dot(D.payer)}<span>${isMe(D.payer) ? 'You' : esc(first(nameOf(D.payer)))} paid</span>${icon('down')}</button>
     <p class="hint">${all && group ? 'Pick who\u2019s sharing, then tap what they shared.' : all ? 'Tap what you both shared.' : 'Tap a person, then what they had.'}</p>
     <div class="chips brushes" role="radiogroup" aria-label="Person"><button class="chip" role="radio" aria-checked="${all}" data-do="brush" data-id="all"><i class="dot you">${every ? 'All' : set.length}</i><span>Shared</span><small>${every ? group ? 'Everyone' : 'Both' : esc(set.map(i => isMe(i) ? 'You' : first(nameOf(i))).join(', '))}</small></button>${party().map(id => chip(id, D.brush === id, 'brush', `<small>${C.money((p.rest ? p.shares : sofar)[id] || 0)}</small>`)).join('')}</div>
-    ${all && group ? pickers(set, 'share-by', 'Who shares it?') : ''}
+    ${all && group ? pickers(set, 'share-by', 'Who shares it?') + (moved ? `<button class="pill all-shared" data-do="share-all">${moved === 1 ? 'Change the one that\u2019s already shared' : `Change all ${moved} that are already shared`}</button>` : '') : ''}
     <div class="scroll">${D.read && D.read !== cents() ? `<div class="left"><p>The receipt says <b>${C.money(D.read)}</b></p><button class="pill" data-do="use-read">Use that total</button></div>` : ''}<div class="items">${D.items.map(row).join('')}<button class="row plain" data-do="item-add">${icon('plus')}<span class="txt"><b>Add an item</b></span></button></div>
     <div id="left">${D.items.length ? leftHtml(p) : ''}</div></div>
     <footer><button class="big" data-do="save-split" ${ready(p) ? '' : 'disabled'}>${D.edit ? 'Save it' : 'Add it'}</button></footer>`;
@@ -1458,7 +1459,12 @@ const DO = {
     if (!friend(k).book.net) punch(name);
   },
   'to-pad'() { D.step = 'pad'; if (S.db.tabs[D.tab].kind === 'pair' && !D.edit) D.kind = 'owe'; redraw(); },
-  'to-split'() { D.fix = null; toSplit(); },
+  'to-split'() { // a receipt that's been read already goes back to who had what, not to scanning it again
+    const from = D.step;
+    D.fix = null;
+    toSplit();
+    if (from === 'pad' && D.step === 'split' && D.mode === 'items' && D.items.length) { D.step = 'items'; redraw(); }
+  },
   payer(d) { if (D.scanBy === D.payer) D.scanBy = d.id; D.payer = d.id; redraw(); },
   mode(d) { D.mode = d.id; D.rest = false; D.among = null; if (d.id === 'items' && D.items.length) D.step = 'items'; redraw(); },
   rest() { // what nobody's been given goes to whoever's picked, item by item, along with anything that isn't on the list
@@ -1469,6 +1475,7 @@ const DO = {
   },
   among(d) { const on = new Set(plan().ids); on.has(d.id) ? on.size > 1 && on.delete(d.id) : on.add(d.id); D.among = on; const l = $('#left'); if (l) l.innerHTML = leftHtml(plan()); },
   'share-by'(d) { const on = new Set(shared()); on.has(d.id) ? on.size > 1 && on.delete(d.id) : on.add(d.id); D.share = on.size === party().length ? null : on; redraw(); },
+  'share-all'() { for (const i of D.items) if (i.who.length > 1) { i.who = shared(); delete i.auto; } redraw(); },
   'who-paid'() {
     if (party().length === 2) { D.payer = D.scanBy = party().find(i => i !== D.payer); return redraw(); }
     menu('Who paid?', party().map(id => ['person', nameOf(id), 'paid-is', { id }]));
