@@ -147,6 +147,41 @@ create table if not exists tikit.knocks (
   said_no boolean not null default false
 );
 create table if not exists tikit.settings (name text primary key, value jsonb not null);
+-- What people say to each other on a tab. Everyone on it can read it, and nobody else.
+create table if not exists tikit.messages (
+  id uuid primary key,
+  tab_id uuid not null references tikit.tabs(id) on delete cascade,
+  user_id uuid not null references tikit.users(id) on delete cascade,
+  body text not null check (length(body) <= 1000),            -- empty once it's been deleted
+  about uuid references tikit.entries(id) on delete set null, -- the tik it's about, if it's about one
+  at timestamptz not null default clock_timestamp(),
+  gone boolean not null default false,
+  rev bigint not null default 0
+);
+create table if not exists tikit.reads (
+  user_id uuid not null references tikit.users(id) on delete cascade,
+  tab_id uuid not null references tikit.tabs(id) on delete cascade,
+  from_at timestamptz,                                        -- when they joined. What was said before that isn't theirs to read
+  read_at timestamptz,                                        -- how far they've read
+  here_at timestamptz,                                        -- when their phone last said the chat was open, so it doesn't buzz as well
+  muted boolean not null default false,
+  primary key (user_id, tab_id)
+);
+-- A simple settle. "I owe Sam and Sam owes Max, so I'll pay Max." Nothing moves until all three have said yes.
+create table if not exists tikit.simples (
+  id uuid primary key,
+  payer uuid not null references tikit.users(id) on delete cascade, -- owes the one in the middle, and will owe the payee instead
+  mid uuid not null references tikit.users(id) on delete cascade,
+  payee uuid not null references tikit.users(id) on delete cascade,
+  by_user uuid not null references tikit.users(id) on delete cascade,
+  cents bigint not null check (cents >= 0),                         -- how much moves, fixed when it's asked
+  yes uuid[] not null,
+  undo uuid references tikit.simples(id) on delete cascade,         -- taking an earlier one back, which everyone has to agree to as well
+  at timestamptz not null default now(),
+  over_at timestamptz,
+  how text check (how in ('done', 'no', 'off', 'late')),            -- off: whoever asked took it back. late: the amounts changed first
+  no_by uuid
+);
 -- Databases made with an earlier copy of this file catch up here.
 alter table tikit.users add column if not exists home_at timestamptz;
 alter table tikit.users add column if not exists tour_at timestamptz;
@@ -161,6 +196,7 @@ alter table tikit.knocks alter column asks drop not null;
 alter table tikit.knocks add column if not exists num int;
 alter table tikit.knocks add column if not exists nums int[];
 alter table tikit.entries add column if not exists made_at timestamptz not null default now();
+alter table tikit.entries add column if not exists simple jsonb; -- on the three entries a simple settle makes: which one, and who's in it
 alter table tikit.photos add column if not exists at timestamptz not null default now();
 alter table tikit.phones add column if not exists at timestamptz not null default now();
 alter table tikit.bumps add column if not exists yes_to uuid;
@@ -183,6 +219,11 @@ create index if not exists knocks_for on tikit.knocks (asks);
 create index if not exists knocks_by on tikit.knocks (user_id);
 create index if not exists entries_interest on tikit.entries (id) where interest is not null and gone is null;
 create index if not exists notes_waiting on tikit.notes (id) where sent_at is null;
+create index if not exists messages_tab on tikit.messages (tab_id, at);
+create index if not exists messages_by on tikit.messages (user_id, at);
+create index if not exists messages_rev on tikit.messages (rev); -- an open chat asks what's new every few seconds
+create index if not exists entries_simple on tikit.entries ((simple ->> 'id')) where simple is not null;
+create index if not exists simples_open on tikit.simples (at) where over_at is null;
 
 alter table tikit.users enable row level security;
 alter table tikit.people enable row level security;
@@ -198,6 +239,9 @@ alter table tikit.bumps enable row level security;
 alter table tikit.keys enable row level security;
 alter table tikit.codes enable row level security;
 alter table tikit.knocks enable row level security;
+alter table tikit.messages enable row level security;
+alter table tikit.reads enable row level security;
+alter table tikit.simples enable row level security;
 create index if not exists asks_to on tikit.asks (to_user);
 
 -- Every change gets the next number, so a phone can ask for "everything since number N".
@@ -209,6 +253,7 @@ end $$;
 create or replace trigger people_stamp before insert or update on tikit.people for each row execute function tikit.stamp();
 create or replace trigger tabs_stamp before insert or update on tikit.tabs for each row execute function tikit.stamp();
 create or replace trigger entries_stamp before insert or update on tikit.entries for each row execute function tikit.stamp();
+create or replace trigger messages_stamp before insert or update on tikit.messages for each row execute function tikit.stamp();
 
 -- ---------- small helpers ----------
 create or replace function tikit.hash(k text) returns text language sql immutable set search_path = '' as
@@ -265,6 +310,11 @@ language sql set search_path = '' as $$
   on conflict (once) do nothing
 $$;
 
+-- Someone has just come onto a tab. They see everything on it, but not what was said in the chat before they were there.
+create or replace function tikit.arrive(u uuid, tab uuid) returns void language sql set search_path = '' as $$
+  insert into tikit.reads (user_id, tab_id, from_at) values (u, tab, clock_timestamp())
+  on conflict (user_id, tab_id) do update set from_at = excluded.from_at, read_at = null, here_at = null
+$$;
 -- When someone new can see a tab, renumber everything in it so their phone fetches it all.
 create or replace function tikit.touch(tab uuid) returns void language plpgsql set search_path = '' as $$
 begin
@@ -308,7 +358,7 @@ begin
     end loop;
     update tikit.people set user_id = target, name = n where id = person;
   end if;
-  for r in select unnest(opens) as id loop perform tikit.touch(r.id); end loop;
+  for r in select unnest(opens) as id loop perform tikit.arrive(target, r.id); perform tikit.touch(r.id); end loop;
 end $$;
 
 -- Opens up someone's place in every tab "me" started with them, so the invite links work again. Tabs other people
@@ -357,6 +407,9 @@ begin
     delete from tikit.notes where user_id = u;
     delete from tikit.knocks where user_id = u;
     delete from tikit.asks where to_user = u or by_user = u;
+    delete from tikit.messages where user_id = u;
+    delete from tikit.reads where user_id = u;
+    delete from tikit.simples where over_at is null and u in (payer, mid, payee);
     update tikit.users set name = 'Deleted account', handle = 'gone_' || substr(md5(gen_random_uuid()::text), 1, 12), key_hash = tikit.hash(gen_random_uuid()::text || gen_random_uuid()::text),
       card = substr(replace(gen_random_uuid()::text, '-', ''), 1, 20), bank = '', bank_at = null, home_at = null, board = false, stats = null, admin = false, gone_at = now() where id = u;
   end;
@@ -390,6 +443,46 @@ $$;
 
 create or replace function tikit.key(person uuid) returns uuid language sql stable set search_path = '' as
 $$ select coalesce(user_id, id) from tikit.people where id = person $$;
+
+-- ---------- simple settle ----------
+-- What a owes b over every tab they share, which is what the app shows them. Below zero, it's b who owes a.
+create or replace function tikit.owes(a uuid, b uuid) returns bigint language sql stable set search_path = '' as $$
+  select coalesce(sum(case when f.user_id = a then d.cents else -d.cents end), 0)::bigint
+  from tikit.tabs t join tikit.entries e on e.tab_id = t.id cross join lateral tikit.debts(e) d
+    join tikit.people f on f.id = d.from_id join tikit.people g on g.id = d.to_id
+  where not t.gone and t.id in (select tikit.my_tabs(a)) and t.id in (select tikit.my_tabs(b))
+    and (f.user_id = a and g.user_id = b or f.user_id = b and g.user_id = a)
+$$;
+-- The one-on-one tab two people share. If they have more than one, it's the first.
+create or replace function tikit.pair_tab(a uuid, b uuid) returns uuid language sql stable set search_path = '' as $$
+  select s.id from tikit.tabs s where s.kind = 'pair' and not s.gone and s.id in (select tikit.my_tabs(a)) and tikit.me_in(b, s.members) is not null order by s.at, s.id limit 1
+$$;
+-- Who can know about one so far. The one in the middle always can. If the payer asked, the payee only hears once the middle
+-- has said yes, because until then it would be giving away what someone else owes.
+create or replace function tikit.in_on(me uuid, z tikit.simples) returns boolean language sql immutable set search_path = '' as $$
+  select me in (z.payer, z.mid, z.payee) and (z.undo is not null or me in (z.by_user, z.mid) or z.mid = any (z.yes))
+$$;
+-- One of the three entries: on the tab a and b share, a now owes b that much more.
+create or replace function tikit.pass_on(z tikit.simples, a uuid, b uuid, on_day date) returns void language sql set search_path = '' as $$
+  insert into tikit.entries (id, tab_id, kind, title, cat, day, cents, moves, simple, made_by, at)
+  select gen_random_uuid(), t.id, 'swap', 'Simple settle', 'cash', on_day, z.cents,
+    jsonb_build_array(jsonb_build_object('from', tikit.me_in(a, t.members), 'to', tikit.me_in(b, t.members), 'cents', z.cents)),
+    jsonb_build_object('id', z.id, 'payer', z.payer, 'mid', z.mid, 'payee', z.payee), z.by_user, now()
+  from tikit.tabs t where t.id = tikit.pair_tab(a, b)
+$$;
+-- "Will you say yes to this?"
+create or replace function tikit.ask_simple(z tikit.simples, u uuid) returns void language plpgsql set search_path = '' as $$
+declare
+  a text := (select name from tikit.users where id = z.payer);
+  b text := (select name from tikit.users where id = z.mid);
+  c text := (select name from tikit.users where id = z.payee);
+begin
+  perform tikit.tell(u, (select name from tikit.users where id = z.by_user) || case when z.undo is null then ' wants a simple settle' else ' wants to undo a simple settle' end,
+    case when z.undo is not null then 'It only happens if all three of you say yes'
+      when u = z.payer then 'You''d pay ' || c || ' ' || tikit.money(z.cents) || ' instead of ' || b
+      when u = z.payee then a || ' would pay you ' || tikit.money(z.cents) || ' instead of ' || b
+      else a || ' would pay ' || c || ' instead of you' end || '. Open TIKIT to say yes or no', 'simple-' || z.id);
+end $$;
 
 -- ---------- interest ----------
 -- Terms look like { rate, every, by, at, ok: { person: when they said yes }, done: { person: charges so far } }.
@@ -508,6 +601,7 @@ end $$;
 create or replace function tikit.apply(me uuid, op jsonb, k text) returns text language plpgsql set search_path = '' as $$
 declare
   t tikit.tabs; e tikit.entries; old tikit.entries; x jsonb; ids uuid[]; pid uuid; target uuid; r record; mine text; what text; terms jsonb; rate numeric; door tikit.knocks; since timestamptz;
+  z tikit.simples; na text; nb text; nc text; owed bigint; owing bigint; on_day date;
 begin
   case op ->> 't'
   when 'bank' then
@@ -591,6 +685,7 @@ begin
     elsif op ->> 't' = 'drop' then
       if t.made_by <> me then raise exception 'Only whoever made this can remove it'; end if;
       update tikit.tabs set gone = true where id = t.id;
+      delete from tikit.messages where tab_id = t.id;
       delete from tikit.asks a where a.person_id = any (t.members) and not exists (select 1 from tikit.tabs s where a.person_id = any (s.members) and not s.gone);
     else
       pid := (op ->> 'person')::uuid;
@@ -601,6 +696,7 @@ begin
       if not pid = any (t.members) then
         if tikit.me_in((select user_id from tikit.people where id = pid), t.members) is not null then raise exception 'They''re already in that tab'; end if;
         update tikit.tabs set members = members || pid where id = t.id;
+        perform tikit.arrive(user_id, t.id) from tikit.people where id = pid and user_id is not null;
         perform tikit.touch(t.id);
       end if;
     end if;
@@ -657,6 +753,7 @@ begin
   when 'scan', 'dispute', 'clear', 'delete' then
     select n.* into e from tikit.entries n where n.id = (op ->> 'id')::uuid and n.tab_id in (select tikit.my_tabs(me)) and n.gone is null;
     if e.id is null then raise exception 'That tik has been deleted'; end if;
+    if e.simple is not null then raise exception 'All three of you agreed to that, so one person can''t change it'; end if;
     select * into t from tikit.tabs where id = e.tab_id;
     if op ->> 't' = 'delete' then
       if e.made_by <> me then raise exception 'Only whoever added a tik can delete it'; end if;
@@ -737,7 +834,7 @@ begin
 
   when 'restore' then
     select n.* into e from tikit.entries n where n.id = (op ->> 'id')::uuid and n.tab_id in (select tikit.my_tabs(me));
-    if e.id is null then raise exception 'That tik isn''t there any more'; end if;
+    if e.id is null or e.simple is not null then raise exception 'That tik isn''t there any more'; end if;
     if e.made_by <> me then raise exception 'Only whoever added a tik can bring it back'; end if;
     if e.gone is not null then
       update tikit.entries set gone = null where id = e.id;
@@ -803,6 +900,116 @@ begin
     update tikit.users set stats = case when rate > 0 then jsonb_build_object('tiks', least(greatest((op ->> 'tiks')::int, 0), rate), 'gave', least(greatest((op ->> 'gave')::int, 0), rate * 59),
       'wait', case when op ->> 'wait' is not null then greatest((op ->> 'wait')::bigint, 0) end, 'disputes', least(greatest((op ->> 'disputes')::int, 0), rate)) end where id = me and board;
 
+  when 'msg' then
+    select * into t from tikit.tabs where id = (op ->> 'tab')::uuid and id in (select tikit.my_tabs(me)) and not gone;
+    if t.id is null then raise exception 'That tab has been removed'; end if;
+    what := left(trim(both E' \n\t' from regexp_replace(coalesce(op ->> 'body', ''), '[\u0001-\u0008\u000b-\u001f\u007f]+', ' ', 'g')), 1000); -- new lines are fine
+    if what = '' then raise exception 'There''s nothing in that message'; end if;
+    if not exists (select 1 from tikit.people p where p.id = any (t.members) and p.user_id <> me) then raise exception 'Nobody else is on this tab yet'; end if;
+    if (select count(*) from tikit.messages where user_id = me and at > now() - interval '1 minute') >= 60
+      or (select count(*) from tikit.messages where user_id = me and at > now() - interval '1 day') >= 3000 then raise exception 'That''s a lot of messages. Give it a minute'; end if;
+    if tikit.over(430) then raise exception 'TIKIT is full, so messages can''t be sent right now'; end if;
+    -- A tik can only be mentioned to people who can see it.
+    select n.id into pid from tikit.entries n join tikit.tabs s on s.id = n.tab_id where n.id = nullif(op ->> 'about', '')::uuid
+      and not exists (select 1 from tikit.people p where p.id = any (t.members) and p.user_id is not null and tikit.me_in(p.user_id, s.members) is null);
+    insert into tikit.messages (id, tab_id, user_id, body, about) values ((op ->> 'id')::uuid, t.id, me, what, pid) on conflict (id) do nothing;
+    if not found then return null; end if; -- it already got here
+    delete from tikit.messages where tab_id = t.id and at < (select n.at from tikit.messages n where n.tab_id = t.id order by n.at desc offset 1000 limit 1);
+    insert into tikit.reads (user_id, tab_id, read_at) values (me, t.id, clock_timestamp()) on conflict (user_id, tab_id) do update set read_at = excluded.read_at;
+    select name into mine from tikit.users where id = me;
+    if pid is not null then select 'About ' || coalesce(nullif(n.title, ''), 'a tik') || ': ' || what into what from tikit.entries n where n.id = pid; end if;
+    for r in select p.user_id from tikit.people p where p.id = any (t.members) and p.user_id is not null and p.user_id <> me and not exists (
+        select 1 from tikit.reads d where d.user_id = p.user_id and d.tab_id = t.id and (d.muted or d.here_at > now() - interval '15 seconds')) loop
+      perform tikit.tell(r.user_id, mine || case when t.kind = 'trip' then ' in ' || t.name else '' end, what, 'chat-' || t.id);
+    end loop;
+  when 'unmsg' then
+    delete from tikit.notes n using tikit.messages m where m.id = (op ->> 'id')::uuid and m.user_id = me and n.sent_at is null and n.link = 'chat-' || m.tab_id and n.body = left(m.body, 180);
+    update tikit.messages set gone = true, body = '', about = null where id = (op ->> 'id')::uuid and user_id = me and not gone;
+  when 'read' then -- how far they've got, and whether they're looking at it right now
+    insert into tikit.reads (user_id, tab_id, read_at, here_at)
+    select me, s.id, least(to_timestamp((op ->> 'at')::double precision / 1000), now()), case when (op ->> 'here')::boolean then now() end
+    from tikit.tabs s where s.id = (op ->> 'tab')::uuid and s.id in (select tikit.my_tabs(me))
+    on conflict (user_id, tab_id) do update set read_at = greatest(reads.read_at, excluded.read_at), here_at = case when op ? 'here' then excluded.here_at else reads.here_at end;
+  when 'mute' then
+    insert into tikit.reads (user_id, tab_id, muted)
+    select me, s.id, (op ->> 'on')::boolean from tikit.tabs s where s.id = (op ->> 'tab')::uuid and s.id in (select tikit.my_tabs(me))
+    on conflict (user_id, tab_id) do update set muted = excluded.muted;
+
+  when 'simple' then
+    if (select count(*) from tikit.simples where by_user = me and at > now() - interval '1 day') >= 30 then raise exception 'That''s a lot of asking for one day. Try again tomorrow'; end if;
+    if op ->> 'undo' is not null then
+      select * into z from tikit.simples n where n.id = (op ->> 'undo')::uuid and n.how = 'done' and n.undo is null and me in (n.payer, n.mid, n.payee);
+      if z.id is null or not exists (select 1 from tikit.entries n where n.simple ->> 'id' = z.id::text and n.gone is null) then raise exception 'That''s been undone already'; end if;
+      z.undo := z.id;
+    else
+      perform tikit.accrue();
+      z.payer := (op ->> 'payer')::uuid; z.mid := (op ->> 'mid')::uuid; z.payee := (op ->> 'payee')::uuid;
+      if me not in (z.payer, z.mid) or tikit.pair_tab(z.payer, z.mid) is null or tikit.pair_tab(z.mid, z.payee) is null or tikit.pair_tab(z.payer, z.payee) is null
+        or z.payer = z.mid or z.mid = z.payee or z.payer = z.payee then raise exception 'All three of you need a one-on-one tab with each other first'; end if;
+      owed := tikit.owes(z.payer, z.mid);
+      owing := tikit.owes(z.mid, z.payee);
+      if owed <= 0 then raise exception '%', case when me = z.payer then 'You don''t owe ' || (select name from tikit.users where id = z.mid) || ' anything'
+        else (select name from tikit.users where id = z.payer) || ' doesn''t owe you anything' end; end if;
+      -- Whoever's paying can't see what the one in the middle owes, so if it's nothing, only the one in the middle finds out.
+      z.cents := least(owed, greatest(owing, 0));
+      if me = z.mid then
+        if owing <= 0 then raise exception 'You don''t owe % anything', (select name from tikit.users where id = z.payee); end if;
+        if (op ->> 'cents')::bigint is distinct from z.cents then raise exception 'Those amounts have changed. Have another look'; end if;
+      end if;
+    end if;
+    if exists (select 1 from tikit.simples n where n.over_at is null and n.at > now() - interval '14 days' and (n.payer, n.mid, n.payee) = (z.payer, z.mid, z.payee) and n.undo is not distinct from z.undo)
+    then raise exception 'That''s been asked already'; end if;
+    insert into tikit.simples (id, payer, mid, payee, by_user, cents, yes, undo) values ((op ->> 'id')::uuid, z.payer, z.mid, z.payee, me, z.cents, array[me], z.undo) returning * into z;
+    for r in select u from unnest(array[z.payer, z.mid, z.payee]) u where u <> me and tikit.in_on(u, z) loop perform tikit.ask_simple(z, r.u); end loop;
+
+  when 'simple-yes', 'simple-no' then
+    select * into z from tikit.simples n where n.id = (op ->> 'id')::uuid and n.over_at is null and n.at > now() - interval '14 days' and tikit.in_on(me, n);
+    if z.id is null then raise exception 'That''s already been sorted out'; end if;
+    select name into mine from tikit.users where id = me;
+    if op ->> 't' = 'simple-no' then
+      update tikit.simples set over_at = now(), how = case when me = z.by_user then 'off' else 'no' end, no_by = me where id = z.id;
+      if me <> z.by_user then
+        for r in select u from unnest(z.yes) u where u <> me loop perform tikit.tell(r.u, mine || ' said no to the simple settle', 'Nothing has changed on your tabs', 'home'); end loop;
+      end if;
+      return null;
+    end if;
+    if me = any (z.yes) then return null; end if;
+    -- A yes is to the amount that was on the screen.
+    if z.undo is null and (z.cents <= 0 or (op ->> 'cents')::bigint is distinct from z.cents) then raise exception 'Those amounts have changed. Have another look'; end if;
+    update tikit.simples set yes = yes || me where id = z.id returning * into z;
+    select name into na from tikit.users where id = z.payer;
+    select name into nb from tikit.users where id = z.mid;
+    select name into nc from tikit.users where id = z.payee;
+    if cardinality(z.yes) < 3 then
+      if me = z.mid and z.by_user = z.payer and z.undo is null then perform tikit.ask_simple(z, z.payee); end if; -- now they can know
+      select u into target from unnest(array[z.payer, z.mid, z.payee]) u where u <> all (z.yes);
+      perform tikit.tell(z.by_user, mine || ' said yes to the simple settle', 'Now it''s up to ' || (select name from tikit.users where id = target), 'simple-' || z.id);
+      return null;
+    end if;
+    -- That's everyone.
+    if z.undo is not null then
+      update tikit.entries set gone = now() where simple ->> 'id' = z.undo::text and gone is null;
+      update tikit.simples set over_at = now(), how = 'done' where id = z.id;
+      for r in select u from unnest(z.yes) u where u <> me loop perform tikit.tell(r.u, 'The simple settle has been undone', 'Your tabs are back to how they were', 'home'); end loop;
+      return null;
+    end if;
+    perform tikit.accrue();
+    if tikit.owes(z.payer, z.mid) < z.cents or tikit.owes(z.mid, z.payee) < z.cents or tikit.pair_tab(z.payer, z.payee) is null then
+      update tikit.simples set over_at = now(), how = 'late' where id = z.id;
+      for r in select u from unnest(z.yes) u where u <> me loop perform tikit.tell(r.u, 'The simple settle didn''t go through', 'Something on the tabs changed first, so nothing was moved', 'home'); end loop;
+      return 'Something on the tabs changed after that was asked, so nothing was moved. Ask again to use the new amounts';
+    end if;
+    on_day := (op ->> 'day')::date;
+    if on_day is null or abs(on_day - current_date) > 1 then on_day := current_date; end if; -- the date on their phone, unless that's way off
+    perform tikit.pass_on(z, z.mid, z.payer, on_day);   -- clears what the payer owes the one in the middle
+    perform tikit.pass_on(z, z.payee, z.mid, on_day);   -- and what they owe the payee
+    perform tikit.pass_on(z, z.payer, z.payee, on_day); -- and the payer owes the payee instead
+    update tikit.simples set over_at = now(), how = 'done' where id = z.id;
+    what := tikit.money(z.cents);
+    if me <> z.payer then perform tikit.tell(z.payer, 'Everyone said yes to the simple settle', 'You owe ' || nc || ' that ' || what || ' now, instead of ' || nb, 'friend-' || z.payee); end if;
+    if me <> z.mid then perform tikit.tell(z.mid, 'Everyone said yes to the simple settle', na || ' is paying ' || nc || ' the ' || what || ', so it''s off both your tabs', 'home'); end if;
+    if me <> z.payee then perform tikit.tell(z.payee, 'Everyone said yes to the simple settle', na || ' owes you that ' || what || ' now, instead of ' || nb, 'friend-' || z.payer); end if;
+
   when 'hide', 'remove' then
     if not tikit.is_admin(me) then raise exception 'Only an admin can do that'; end if;
     target := (op ->> 'uid')::uuid;
@@ -820,7 +1027,10 @@ end $$;
 create or replace function tikit.changes(me uuid, since bigint) returns jsonb language sql stable set search_path = '' as $$
   with t as (select s.* from tikit.tabs s where s.id in (select tikit.my_tabs(me))),
   p as (select q.* from tikit.people q where q.rev > since and (q.made_by = me or q.user_id = me or exists (select 1 from t where q.id = any (t.members)))),
-  e as (select n.* from tikit.entries n where n.rev > since and n.tab_id in (select id from t where not gone))
+  e as (select n.* from tikit.entries n where n.rev > since and n.tab_id in (select id from t where not gone)),
+  m as (select n.* from tikit.messages n where n.rev > since and n.tab_id in (select id from t where not gone)
+    and n.at > coalesce((select d.from_at from tikit.reads d where d.user_id = me and d.tab_id = n.tab_id), '-infinity')),
+  pals as (select distinct q.user_id as u from t join tikit.people q on q.id = any (t.members) where t.kind = 'pair' and not t.gone and q.user_id <> me)
   select jsonb_build_object(
     'who', me,
     'name', (select name from tikit.users where id = me),
@@ -846,8 +1056,19 @@ create or replace function tikit.changes(me uuid, since bigint) returns jsonb la
       'by', made_by, 'at', tikit.ms(at), 'gone', gone)) from t where rev > since), '[]'),
     'entries', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'tab', tab_id, 'kind', kind, 'title', title, 'cat', cat, 'day', day,
       'cents', cents, 'payer', payer, 'shares', shares, 'moves', moves, 'split', split, 'scanBy', scan_by, 'interest', interest, 'of', "of", 'photo', photo, 'dispute', dispute,
-      'log', log, 'by', made_by, 'at', tikit.ms(at), 'gone', case when gone is null then null else tikit.ms(gone) end)) from e), '[]'),
-    'cursor', greatest(since, (select max(rev) from p), (select max(rev) from t), (select max(rev) from e)))
+      'log', log, 'by', made_by, 'at', tikit.ms(at), 'gone', case when gone is null then null else tikit.ms(gone) end) || case when simple is null then '{}'::jsonb else jsonb_build_object('simple', simple) end) from e), '[]'),
+    'messages', coalesce((select jsonb_agg(jsonb_build_object('id', m.id, 'tab', m.tab_id, 'by', m.user_id, 'name', u.name, 'body', m.body, 'about', m.about, 'gone', m.gone,
+      'at', round(extract(epoch from m.at) * 1000, 3)) order by m.at) from m join tikit.users u on u.id = m.user_id), '[]'),
+    'reads', coalesce((select jsonb_object_agg(d.tab_id, round(extract(epoch from d.read_at) * 1000, 3)) from tikit.reads d where d.user_id = me and d.read_at is not null and d.tab_id in (select id from t)), '{}'),
+    'muted', coalesce((select jsonb_agg(d.tab_id) from tikit.reads d where d.user_id = me and d.muted and d.tab_id in (select id from t)), '[]'),
+    -- Which of your friends have a tab with each other, so the app knows who a simple settle could work for. Never what's on it.
+    'pals', coalesce((select jsonb_agg(distinct jsonb_build_array(a.user_id, b.user_id)) from pals join tikit.people a on a.user_id = pals.u join tikit.tabs s on s.members @> array[a.id] and s.kind = 'pair' and not s.gone
+      join tikit.people b on b.id = any (s.members) and b.user_id > a.user_id and b.user_id in (select u from pals)), '[]'),
+    'simples', coalesce((select jsonb_agg(jsonb_build_object('id', z.id, 'payer', z.payer, 'mid', z.mid, 'payee', z.payee, 'by', z.by_user, 'yes', to_jsonb(z.yes), 'undo', z.undo, 'how', z.how, 'no', z.no_by, 'at', tikit.ms(z.at),
+        -- The payer doesn't get an amount until the one in the middle has said yes, because it can give away what they owe.
+        'cents', case when z.undo is not null or me <> z.payer or z.mid = any (z.yes) then z.cents end) order by z.at)
+      from tikit.simples z where tikit.in_on(me, z) and (z.over_at is null and z.at > now() - interval '14 days' or z.how in ('no', 'late', 'done') and z.over_at > now() - interval '3 days' and me = any (z.yes) and z.no_by is distinct from me and (z.how <> 'done' or z.yes[3] <> me))), '[]'), -- how it went, unless they saw it happen
+    'cursor', greatest(since, (select max(rev) from p), (select max(rev) from t), (select max(rev) from e), (select max(rev) from m)))
 $$;
 
 -- ---------- what the app can call ----------
@@ -896,7 +1117,7 @@ begin
   else
     return jsonb_build_object('ok', false, 'why', 'taken');
   end if;
-  if pid is not null then perform tikit.touch(t.id); end if;
+  if pid is not null then perform tikit.arrive(me, t.id); perform tikit.touch(t.id); end if;
   if t.made_by <> me then perform tikit.tell(t.made_by, (select name from tikit.users where id = me) || ' joined ' || case when t.kind = 'trip' then t.name else 'your tab' end, '', 'tab-' || t.id); end if;
   return jsonb_build_object('ok', true, 'tab', t.id);
 end $$;
@@ -1168,7 +1389,8 @@ begin
   with n as (update tikit.notes set sent_at = now() where sent_at is null returning *)
   select coalesce(jsonb_agg(jsonb_build_object('sub', p.sub, 'title', n.title, 'body', n.body, 'link', n.link) order by n.id), '[]') into out
   from n join tikit.phones p on p.user_id = n.user_id where n.made_at > now() - interval '1 day';
-  delete from tikit.notes where made_at < now() - interval '40 days';
+  delete from tikit.notes where made_at < now() - interval '40 days' or link like 'chat-%' and sent_at is not null; -- no second copy of what people say
+  delete from tikit.simples where at < now() - interval '40 days' and how is distinct from 'done';
   return out;
 end $$;
 
