@@ -111,6 +111,30 @@ create table if not exists tikit.bumps (
   at timestamptz not null,
   yes_to uuid
 );
+-- The other places someone is logged in, like Safari and the Home Screen. Each has a private key of its own.
+create table if not exists tikit.keys (
+  key_hash text primary key,
+  user_id uuid not null references tikit.users(id) on delete cascade,
+  let_by uuid references tikit.users(id) on delete set null, -- the friend who said it was them, if that's how they got in
+  seen boolean not null default false,                       -- and whether they've since said "yes, that was me"
+  at timestamptz not null default now()
+);
+-- Codes for logging in somewhere else. One at a time, each works once, for a quarter of an hour.
+create table if not exists tikit.codes (
+  user_id uuid primary key references tikit.users(id) on delete cascade,
+  code_hash text not null unique,
+  at timestamptz not null default now()
+);
+-- Someone at the door: they opened a link whose place is taken, and say it's theirs. A friend on that tab decides.
+create table if not exists tikit.knocks (
+  key_hash text primary key,
+  id uuid not null unique default gen_random_uuid(),
+  tab_id uuid not null references tikit.tabs(id) on delete cascade,
+  user_id uuid not null references tikit.users(id) on delete cascade, -- who they say they are
+  asks uuid not null references tikit.users(id) on delete cascade,    -- who gets to say
+  at timestamptz not null default now(),
+  said_no boolean not null default false
+);
 create table if not exists tikit.settings (name text primary key, value jsonb not null);
 -- Databases made with an earlier copy of this file catch up here.
 alter table tikit.users add column if not exists home_at timestamptz;
@@ -120,6 +144,7 @@ alter table tikit.phones add column if not exists at timestamptz not null defaul
 alter table tikit.bumps add column if not exists yes_to uuid;
 drop function if exists public.tikit_start(text, uuid, text);
 drop function if exists tikit.sign_up(uuid, text, text);
+drop function if exists tikit.apply(uuid, jsonb);
 
 create index if not exists people_user on tikit.people (user_id);
 create index if not exists tabs_members on tikit.tabs using gin (members);
@@ -127,6 +152,8 @@ create index if not exists entries_tab on tikit.entries (tab_id);
 create index if not exists entries_by on tikit.entries (made_by);
 create index if not exists people_by on tikit.people (made_by);
 create index if not exists tabs_by on tikit.tabs (made_by);
+create index if not exists keys_user on tikit.keys (user_id);
+create index if not exists knocks_for on tikit.knocks (asks);
 create index if not exists entries_interest on tikit.entries (id) where interest is not null and gone is null;
 create index if not exists notes_waiting on tikit.notes (id) where sent_at is null;
 
@@ -141,6 +168,9 @@ alter table tikit.settings enable row level security;
 alter table tikit.asks enable row level security;
 alter table tikit.noes enable row level security;
 alter table tikit.bumps enable row level security;
+alter table tikit.keys enable row level security;
+alter table tikit.codes enable row level security;
+alter table tikit.knocks enable row level security;
 create index if not exists asks_to on tikit.asks (to_user);
 
 -- Every change gets the next number, so a phone can ask for "everything since number N".
@@ -158,8 +188,10 @@ create or replace function tikit.hash(k text) returns text language sql immutabl
 $$ select encode(sha256(convert_to(k, 'UTF8')), 'hex') $$;
 
 create or replace function tikit.who(k text) returns uuid language sql stable set search_path = '' as
-$$ select id from tikit.users where length(k) >= 20 and key_hash = tikit.hash(k) $$;
+$$ select coalesce((select id from tikit.users where key_hash = tikit.hash(k)), (select user_id from tikit.keys where key_hash = tikit.hash(k))) where length(k) >= 20 $$;
 
+create or replace function tikit.key_at(h text) returns timestamptz language sql stable set search_path = '' as
+$$ select coalesce((select at from tikit.keys where key_hash = h), '-infinity') $$; -- when that login began. The first one is older than all the rest
 create or replace function tikit.ms(t timestamptz) returns bigint language sql immutable set search_path = '' as
 $$ select (extract(epoch from t) * 1000)::bigint $$;
 
@@ -251,6 +283,29 @@ begin
   end if;
   for r in select unnest(opens) as id loop perform tikit.touch(r.id); end loop;
 end $$;
+
+-- Opens up someone's place in every tab "me" started with them, so the invite links work again. Tabs other people
+-- started aren't touched.
+create or replace function tikit.free_places(me uuid, target uuid, new_id uuid default gen_random_uuid()) returns uuid language plpgsql set search_path = '' as $$
+declare r record; place uuid;
+begin
+  for r in select s.id, tikit.me_in(target, s.members) as was from tikit.tabs s where s.made_by = me and not s.gone and tikit.me_in(target, s.members) is not null loop
+    if place is null then place := tikit.empty_place(r.was, me, new_id); end if;
+    perform tikit.swap_place(r.id, r.was, place);
+  end loop;
+  return place;
+end $$;
+
+-- Is "a" in every tab that "b" is in? Then nothing on b's account would be news to them.
+create or replace function tikit.sees_all(a uuid, b uuid) returns boolean language sql stable set search_path = '' as $$
+  select not exists (select 1 from tikit.tabs s where not s.gone and s.id in (select tikit.my_tabs(b)) and tikit.me_in(a, s.members) is null)
+$$;
+-- Who can say "yes, that's really them" about someone in this tab. It's whoever started it. On a one-on-one tab the
+-- other person can vouch for whoever started it too, but only if they already see everything on that account.
+create or replace function tikit.door(t tikit.tabs, u uuid) returns uuid language sql stable set search_path = '' as $$
+  select case when u <> t.made_by then t.made_by
+    when t.kind = 'pair' then (select p.user_id from tikit.people p where p.id = any (t.members) and p.user_id <> u and tikit.sees_all(p.user_id, u) limit 1) end
+$$;
 
 -- What an entry does, as "from owes to". Disputed, unscanned and deleted entries do nothing.
 create or replace function tikit.debts(e tikit.entries) returns table (from_id uuid, to_id uuid, cents bigint)
@@ -383,9 +438,9 @@ begin
 end $$;
 
 -- ---------- one change from one phone ----------
-create or replace function tikit.apply(me uuid, op jsonb) returns void language plpgsql set search_path = '' as $$
+create or replace function tikit.apply(me uuid, op jsonb, k text) returns void language plpgsql set search_path = '' as $$
 declare
-  t tikit.tabs; e tikit.entries; old tikit.entries; x jsonb; ids uuid[]; pid uuid; target uuid; r record; mine text; what text; terms jsonb; rate numeric;
+  t tikit.tabs; e tikit.entries; old tikit.entries; x jsonb; ids uuid[]; pid uuid; target uuid; r record; mine text; what text; terms jsonb; rate numeric; door tikit.knocks; since timestamptz;
 begin
   case op ->> 't'
   when 'bank' then
@@ -614,7 +669,15 @@ begin
     end loop;
 
   when 'restore' then
-    update tikit.entries set gone = null where id = (op ->> 'id')::uuid and made_by = me and tab_id in (select tikit.my_tabs(me));
+    select n.* into e from tikit.entries n where n.id = (op ->> 'id')::uuid and n.tab_id in (select tikit.my_tabs(me));
+    if e.id is null then raise exception 'That tik isn''t there any more'; end if;
+    if e.made_by <> me then raise exception 'Only whoever added a tik can bring it back'; end if;
+    if e.gone is not null then
+      update tikit.entries set gone = null where id = e.id;
+      for r in select p.user_id from tikit.people p join tikit.tabs s on p.id = any (s.members) where s.id = e.tab_id and p.user_id is not null and p.user_id <> me loop
+        perform tikit.tell(r.user_id, (select name from tikit.users where id = me) || ' brought back ' || coalesce(nullif(e.title, ''), 'a tik'), 'It counts again', 'entry-' || e.id);
+      end loop;
+    end if;
 
   when 'link' then
     -- Open a tab for a friend you already share another one with.
@@ -626,16 +689,38 @@ begin
     perform tikit.tell(target, (select name from tikit.users where id = me) || ' shared your tab', 'Open TIKIT to see it', 'friend-' || me);
 
   when 'unlink' then
-    -- A friend has a new phone. Their place in the tabs you started opens up, so the invite link works for them again.
-    -- Tabs other people started aren't touched.
-    pid := (op ->> 'person')::uuid;
-    select user_id into target from tikit.people where id = pid;
-    if target is null or target = me or not exists (select 1 from tikit.tabs s where s.made_by = me and not s.gone and tikit.me_in(target, s.members) is not null)
+    -- A friend has a new phone.
+    select user_id into target from tikit.people where id = (op ->> 'person')::uuid;
+    if target is null or target = me or tikit.free_places(me, target, coalesce((op ->> 'as')::uuid, gen_random_uuid())) is null
     then raise exception 'You can''t do that for this person'; end if;
-    pid := tikit.empty_place(pid, me, coalesce((op ->> 'as')::uuid, gen_random_uuid()));
-    for r in select s.id, tikit.me_in(target, s.members) as was from tikit.tabs s where s.made_by = me and not s.gone and tikit.me_in(target, s.members) is not null loop
-      perform tikit.swap_place(r.id, r.was, pid);
-    end loop;
+
+  when 'let-in', 'keep-out' then
+    -- An answer to someone at the door.
+    select n.* into door from tikit.knocks n join tikit.tabs s on s.id = n.tab_id where n.id = (op ->> 'id')::uuid and n.asks = me and not n.said_no and tikit.door(s, n.user_id) = me;
+    if door.id is null then raise exception 'That''s already been answered'; end if;
+    if op ->> 't' = 'keep-out' then
+      update tikit.knocks set said_no = true where id = door.id;
+    else
+      delete from tikit.knocks where id = door.id;
+      if tikit.sees_all(me, door.user_id) then
+        -- Everything on that account is something you can see already, so they get the same account back. Anywhere it's
+        -- still logged in gets asked "was that you?", because a friend with a phone of their own could say yes to themselves.
+        insert into tikit.keys (key_hash, user_id, let_by) values (door.key_hash, door.user_id, me) on conflict do nothing;
+        perform tikit.tell(door.user_id, (select name from tikit.users where id = me) || ' let you in on another phone or browser', 'Not you? Open TIKIT to log them out', 'home');
+      else
+        -- They have tabs you can't see, so those stay shut. Only the ones you started open up again.
+        perform tikit.free_places(me, door.user_id);
+      end if;
+    end if;
+
+  when 'was-me' then
+    update tikit.keys set seen = true where user_id = me and let_by is not null and at > tikit.key_at(k);
+  when 'not-me' then
+    -- Whoever that was goes, along with anyone they let in after. Nobody can do this to a login older than their own.
+    select min(at) into since from tikit.keys where user_id = me and let_by is not null and not seen and at > tikit.key_at(k);
+    delete from tikit.keys where user_id = me and at >= since;
+    delete from tikit.phones where user_id = me and at >= since;
+    delete from tikit.codes where user_id = me;
   else
     raise exception 'Unknown change';
   end case;
@@ -658,6 +743,9 @@ create or replace function tikit.changes(me uuid, since bigint) returns jsonb la
         'group', (select s.name from tikit.tabs s where a.person_id = any (s.members) and s.kind = 'trip' and not s.gone limit 1)) order by a.at)
       from tikit.asks a join tikit.users u on u.id = a.by_user where a.to_user = me), '[]'),
     'asked', coalesce((select jsonb_agg(person_id) from tikit.asks where by_user = me), '[]'),
+    'knocks', coalesce((select jsonb_agg(jsonb_build_object('id', k.id, 'tab', k.tab_id, 'uid', k.user_id, 'name', u.name) order by k.at)
+      from tikit.knocks k join tikit.tabs s on s.id = k.tab_id join tikit.users u on u.id = k.user_id
+      where k.asks = me and not s.gone and not k.said_no and k.at > now() - interval '1 day' and tikit.door(s, k.user_id) = me and tikit.me_in(k.user_id, s.members) is not null), '[]'),
     'people', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'uid', user_id, 'by', made_by,
       'handle', (select u.handle from tikit.users u where u.id = p.user_id))) from p), '[]'),
     'tabs', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'kind', kind, 'name', name, 'members', to_jsonb(members), 'code', code,
@@ -695,7 +783,9 @@ begin
     return jsonb_build_object('ok', true, 'kind', t.kind, 'tab', t.id, 'name', t.name,
       'host', (select name from tikit.users where id = t.made_by), 'here', me is not null and tikit.me_in(me, t.members) is not null,
       'free', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.name) from tikit.people p
-                        where p.id = any (t.members) and p.user_id is null), '[]'));
+                        where p.id = any (t.members) and p.user_id is null), '[]'),
+      'taken', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.user_id = t.made_by, p.name) from tikit.people p
+                        where p.id = any (t.members) and p.user_id is not null and tikit.door(t, p.user_id) is not null), '[]'));
   end if;
   perform pg_advisory_xact_lock(74154);
   if me is null then me := tikit.sign_up(p_id, p_key, p_name); end if;
@@ -731,7 +821,7 @@ begin
     perform pg_advisory_xact_lock(74154);
     for op in select value from jsonb_array_elements(p_ops) loop
       begin
-        perform tikit.apply(me, op);
+        perform tikit.apply(me, op, tikit.hash(p_key));
       exception when others then
         bad := bad || jsonb_build_object('n', n, 'why', sqlerrm);
       end;
@@ -739,7 +829,9 @@ begin
     end loop;
   end if;
   perform tikit.accrue();
-  return tikit.changes(me, p_since) || jsonb_build_object('bad', bad);
+  return tikit.changes(me, p_since) || jsonb_build_object('bad', bad,
+    'lets', coalesce((select jsonb_agg(jsonb_build_object('by', u.name, 'at', tikit.ms(n.at)) order by n.at) from tikit.keys n join tikit.users u on u.id = n.let_by
+      where n.user_id = me and not n.seen and n.at > tikit.key_at(tikit.hash(p_key))), '[]')); -- logins a friend said yes to since this one
 end $$;
 
 -- Finds someone by their exact username. There's no list to look through.
@@ -751,6 +843,53 @@ begin
   return (select jsonb_build_object('id', u.id, 'name', u.name, 'handle', u.handle, 'self', u.id = me, 'known', exists (
       select 1 from tikit.tabs t join tikit.people p on p.id = any (t.members) where p.user_id = u.id and not t.gone and t.id in (select tikit.my_tabs(me))))
     from tikit.users u where u.handle = lower(p_handle));
+end $$;
+
+-- "That's me, let me in", from a link whose place is already taken. A friend on that tab gets asked. The phone calls
+-- this again every few seconds to hear the answer. p_key is a new key, made for this.
+create or replace function public.tikit_knock(p_key text, p_code text, p_person uuid) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare me uuid := tikit.who(p_key); t tikit.tabs; u tikit.users; n tikit.knocks; asks uuid;
+begin
+  if me is not null then return (select jsonb_build_object('ok', true, 'in', true, 'id', id, 'name', name, 'handle', handle) from tikit.users where id = me); end if;
+  select * into t from tikit.tabs where code = p_code and not gone;
+  if t.id is null or length(p_key) not between 20 and 200 then return jsonb_build_object('ok', false); end if;
+  select x.* into u from tikit.users x join tikit.people p on p.user_id = x.id where p.id = p_person and p.id = any (t.members);
+  if u.id is null then return jsonb_build_object('ok', true, 'open', true); end if; -- the place has been opened up, so the link works
+  asks := tikit.door(t, u.id);
+  if asks is null then return jsonb_build_object('ok', false); end if;
+  select * into n from tikit.knocks where key_hash = tikit.hash(p_key);
+  if n.id is null then
+    delete from tikit.knocks where at < now() - interval '1 day';
+    update tikit.knocks set said_no = true where tab_id = t.id and user_id = u.id; -- only the latest one counts
+    insert into tikit.knocks (key_hash, tab_id, user_id, asks) values (tikit.hash(p_key), t.id, u.id, asks) returning * into n;
+    -- One notification an hour at most, however many times someone asks.
+    perform tikit.tell(asks, u.name || ' can''t get into ' || case when t.kind = 'trip' then t.name else 'your tab' end, 'Open TIKIT to let them back in', 'home',
+      'knock ' || t.id || ' ' || u.id || ' ' || to_char(now(), 'YYYY-MM-DD HH24'));
+  end if;
+  return jsonb_build_object('ok', true, 'no', n.said_no, 'host', (select name from tikit.users where id = n.asks));
+end $$;
+
+-- A code for logging in somewhere else, shown on a phone that's already logged in.
+create or replace function public.tikit_code(p_key text) returns text
+language plpgsql security definer set search_path = '' as $$
+declare me uuid := tikit.who(p_key); h text := tikit.hash(gen_random_uuid()::text || gen_random_uuid()::text); c text := '';
+begin
+  if me is null then return null; end if;
+  for i in 0..7 loop c := c || substr('23456789ABCDEFGHJKLMNPQRSTUVWXYZ', ('x' || substr(h, i * 2 + 1, 2))::bit(8)::int % 32 + 1, 1); end loop;
+  insert into tikit.codes (user_id, code_hash) values (me, tikit.hash(c)) on conflict (user_id) do update set code_hash = excluded.code_hash, at = now();
+  return c;
+end $$;
+-- Typing that code in on the new one. p_key is a new key, made for this.
+create or replace function public.tikit_signin(p_key text, p_code text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare u uuid;
+begin
+  if length(p_key) not between 20 and 200 or tikit.who(p_key) is not null then return jsonb_build_object('ok', false); end if;
+  delete from tikit.codes where code_hash = tikit.hash(upper(regexp_replace(p_code, '[^0-9A-Za-z]', '', 'g'))) and at > now() - interval '15 minutes' returning user_id into u;
+  if u is null or (select count(*) from tikit.keys where user_id = u) >= 50 then return jsonb_build_object('ok', false); end if;
+  insert into tikit.keys (key_hash, user_id) values (tikit.hash(p_key), u);
+  return (select jsonb_build_object('ok', true, 'id', id, 'name', name, 'handle', handle) from tikit.users where id = u);
 end $$;
 
 -- Meeting in person: you scanned their code, or bumped phones. With p_go false it only says who it is.
@@ -933,7 +1072,8 @@ begin
   revoke all on schema tikit from public;
   revoke all on all functions in schema tikit from public;
   foreach f in array array['tikit_start(text,uuid,text,text)', 'tikit_join(text,uuid,text,text,uuid)', 'tikit_sync(text,bigint,jsonb)',
-                           'tikit_find(text,text)', 'tikit_meet(text,text,boolean,uuid,text)', 'tikit_bump(text,integer)', 'tikit_bank(text,uuid)', 'tikit_photo(text,uuid,text)', 'tikit_phone(text,jsonb,text,boolean)'] loop
+                           'tikit_find(text,text)', 'tikit_meet(text,text,boolean,uuid,text)', 'tikit_bump(text,integer)', 'tikit_bank(text,uuid)', 'tikit_photo(text,uuid,text)', 'tikit_phone(text,jsonb,text,boolean)',
+                           'tikit_knock(text,text,uuid)', 'tikit_code(text)', 'tikit_signin(text,text)'] loop
     execute 'grant execute on function public.' || f || ' to anon, authenticated';
   end loop;
   foreach f in array array['tikit_outbox()', 'tikit_drop_phone(text)', 'tikit_vapid(jsonb,text)'] loop
