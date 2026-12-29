@@ -62,11 +62,13 @@ export function save() {
 }
 addEventListener('pagehide', saveNow);
 
+const talk = () => ({ messages: {}, reads: {}, muted: [], pals: [], simples: [], drafts: {} }); // chat, and simple settles
 const blank = () => ({
   v: 1, me: { id: uuid(), key: secret(), person: uuid(), name: '', bank: '', joined: false },
-  people: {}, tabs: {}, entries: {}, cats: [], banks: {}, asks: [], asked: [], knocks: [], lets: [], out: [], photos: [], cursor: 0, flags: {}
+  people: {}, tabs: {}, entries: {}, cats: [], banks: {}, asks: [], asked: [], knocks: [], lets: [], out: [], photos: [], cursor: 0, flags: { news: 1 }, ...talk()
 });
 function become(db) { // what's on this phone from now on
+  if (!db.messages) Object.assign(db, talk(), { cursor: 0 }); // saved before there was chat, so ask for everything again in case some was sent already
   const { me, people } = S.db = db;
   if (!people[me.person]) people[me.person] = { id: me.person, name: me.name || 'You', uid: me.id, by: me.id };
   return saveNow();
@@ -157,7 +159,7 @@ export function act(...ops) {
 function forget(t) {
   const { tabs, entries } = S.db;
   delete tabs[t.id];
-  for (const e of Object.values(entries)) if (e.tab === t.id) delete entries[e.id];
+  for (const list of [entries, S.db.messages]) for (const x of Object.values(list)) if (x.tab === t.id) delete list[x.id];
 }
 function swap(t, was, now) { // one place in a tab becomes another, along with everything on it
   const { tabs, entries } = S.db, put = x => JSON.parse(JSON.stringify(x).replaceAll(was, now));
@@ -199,6 +201,10 @@ function local(op) {
       e.log = [...e.log || [], { at: now, by: me.id, did: op.t, rate: say.rate, every: say.every }];
       break;
     }
+    case 'msg': S.db.messages[op.id] = { id: op.id, tab: op.tab, by: me.id, name: me.name, body: op.body, about: op.about || null, gone: false, at: op.at }; break;
+    case 'unmsg': { const m = S.db.messages[op.id]; if (m) Object.assign(m, { gone: true, body: '', about: null }); break; }
+    case 'read': S.db.reads[op.tab] = Math.max(S.db.reads[op.tab] || 0, op.at); break;
+    case 'mute': S.db.muted = [...(S.db.muted || []).filter(t => t !== op.tab), ...op.on ? [op.tab] : []]; break;
     case 'homed': me.homed = true; break;
     case 'toured': me.toured = true; me.board ??= op.board; break;
     case 'board': me.board = op.on; S.db.ranked = ''; break;
@@ -224,11 +230,12 @@ function local(op) {
 
 // ---------- sharing ----------
 const curly = t => t?.replace(/'/g, '\u2019');
-async function rpc(name, args) {
+const QUIET = ['read', 'mute', 'stats']; // changes nobody else would notice
+async function rpc(name, args, more) {
   const headers = { apikey: CFG.key, 'Content-Type': 'application/json' };
   if (!CFG.key.startsWith('sb_')) headers.Authorization = 'Bearer ' + CFG.key;
   let r;
-  try { r = await fetch(CFG.url.replace(/\/+$/, '') + '/rest/v1/rpc/' + name, { method: 'POST', headers, body: JSON.stringify(args) }); }
+  try { r = await fetch(CFG.url.replace(/\/+$/, '') + '/rest/v1/rpc/' + name, { method: 'POST', headers, body: JSON.stringify(args), ...more }); }
   catch { throw Object.assign(new Error('That needs signal'), { offline: true }); }
   if (r.ok) return r.status === 204 ? null : r.json();
   const e = await r.json().catch(() => ({}));
@@ -242,8 +249,8 @@ export async function sync() {
   busy = true;
   let ok = false;
   try {
-    const sent = db.out.slice(0, 80), since = db.cursor;
-    let r = await rpc('tikit_sync', { p_key: db.me.key, p_since: since, p_ops: sent });
+    const sent = db.out.slice(0, 80), since = db.cursor, loud = sent.some(o => !QUIET.includes(o.t));
+    let r = await rpc('tikit_sync', { p_key: db.me.key, p_since: since, p_ops: [...sent, ...eyes()] });
     if (!r.who) { // this login has been switched off, or the account's been deleted. Tabs that only this phone still has are kept
       if (db.me.via || !Object.values(db.tabs).some(t => !t.gone && !t.example)) become(blank()); else { db.me.joined = false; save(); }
       keepAway([...away.filter(a => a.id !== db.me.id), { id: db.me.id, off: true }]); // so an icon made from its link stops trying it
@@ -252,14 +259,22 @@ export async function sync() {
     }
     db.out.splice(0, sent.length);
     let all = !since;
-    if (r.bad.length) {
-      // The shared copy said no to something, so start again from what it has.
-      S.bad = curly(r.bad[0].why);
+    const bad = r.bad.filter(b => sent[b.n]);
+    if (bad.length) {
+      // The shared copy said no to something, so start again from what it has. Words that couldn't be sent go back in the box.
+      S.bad = curly(bad[0].why);
+      for (const { n } of bad) if (sent[n].t === 'msg') db.drafts[sent[n].tab] = [db.drafts[sent[n].tab], sent[n].body].filter(Boolean).join('\n');
       r = await rpc('tikit_sync', { p_key: db.me.key, p_since: 0 });
       all = true;
     }
-    if (all) { const own = db.people[db.me.person]; db.people = own ? { [own.id]: own } : {}; db.tabs = {}; db.entries = {}; }
-    for (const k of ['people', 'tabs', 'entries']) r[k].forEach(x => { db[k][x.id] = x; });
+    if (all) { // the example group only lives here, so it stays
+      const own = db.people[db.me.person], ex = Object.values(db.tabs).filter(t => t.example), of = list => Object.fromEntries(list.map(x => [x.id, x]));
+      db.people = of([...own ? [own] : [], ...ex.flatMap(t => t.members).map(m => db.people[m]).filter(Boolean)]);
+      db.entries = of(Object.values(db.entries).filter(e => ex.some(t => t.id === e.tab)));
+      db.tabs = of(ex);
+      db.messages = {};
+    }
+    for (const k of ['people', 'tabs', 'entries', 'messages']) (r[k] || []).forEach(x => { db[k][x.id] = x; });
     const lost = Object.values(db.tabs).filter(t => r.mine && !t.example && !r.mine.includes(t.id)); // you left, or your place moved to a new phone
     lost.forEach(forget);
     db.cursor = r.cursor;
@@ -270,15 +285,16 @@ export async function sync() {
     const about = () => JSON.stringify(['homed', 'toured', 'board', 'hidden', 'admin', 'keeper'].map(k => db.me[k] ?? null)), was0 = about();
     for (const k of ['homed', 'toured', 'board', 'hidden', 'admin', 'keeper']) db.me[k] = r[k];
     const settled = about() !== was0;
-    const said = () => JSON.stringify([db.asks, db.asked, db.knocks, db.lets]), before = said();
-    for (const k of ['asks', 'asked', 'knocks', 'lets']) db[k] = r[k] || [];
+    const SAID = ['asks', 'asked', 'knocks', 'lets', 'muted', 'pals', 'simples'], said = () => JSON.stringify([db.reads, ...SAID.map(k => db[k])]), before = said();
+    for (const k of SAID) db[k] = r[k] || [];
+    for (const t in r.reads) db.reads[t] = Math.max(db.reads[t] || 0, r.reads[t]);
     const askedFor = said() !== before;
     db.out.forEach(local);
     const was = S.live;
     S.live = ok = true;
     save();
-    if (askedFor || settled || lost.length || r.people.length || r.tabs.length || r.entries.length || sent.length || S.bad || !was) emit('sync');
-    if (sent.length) poke();
+    if (askedFor || settled || lost.length || r.people.length || r.tabs.length || r.entries.length || r.messages?.length || loud || S.bad || !was) emit('sync');
+    if (loud) poke();
     await sendPhotos();
   } catch {
     if (S.live) { S.live = false; emit('offline'); }
@@ -315,8 +331,40 @@ export function startSync() {
   if (!SHARED) { tick(); setInterval(tick, 60000); return; }
   sync();
   setInterval(() => document.visibilityState === 'visible' && sync(), 12000);
-  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && sync());
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' ? sync() : glanceAway());
   addEventListener('online', sync);
+}
+
+// ---------- the chat on screen ----------
+// While one is open, messages arrive within a couple of seconds, and the shared copy knows not to buzz this phone about them.
+let looking = [], told = 0, fast = 0;
+const readTo = here => looking.map(tab => ({ t: 'read', tab, at: S.db.reads[tab] || 0, here }));
+export function look(tabs = []) {
+  if (!SHARED || String(tabs) === String(looking)) return;
+  clearInterval(fast);
+  if (S.db.me.joined) S.db.out.push(...readTo(false)); // done with the last one
+  looking = tabs; // before anything's sent, so it can't say you're still there
+  told = 0;
+  if (tabs.length) fast = setInterval(() => document.visibilityState === 'visible' && sync(), 2500);
+  save();
+  sync();
+}
+function eyes() { // goes along with a sync, now and then
+  if (!looking.length || document.visibilityState !== 'visible' || Date.now() - told < 6000) return [];
+  told = Date.now();
+  return readTo(true);
+}
+function glanceAway() { // TIKIT's been closed or the phone's been locked, so the next message should buzz
+  if (!looking.length || !S.db.me.joined) return;
+  told = 0;
+  rpc('tikit_sync', { p_key: S.db.me.key, p_since: S.db.cursor, p_ops: readTo(false) }, { keepalive: true }).catch(() => { });
+}
+export function seen(tab, at) { // read up to here
+  if (at <= (S.db.reads[tab] || 0)) return false;
+  S.db.reads[tab] = at;
+  told = 0;
+  save();
+  return true;
 }
 
 export const peek = code => rpc('tikit_join', { p_key: S.db.me.key, p_id: S.db.me.id, p_code: code });
@@ -370,6 +418,14 @@ export async function atDoor() {
 async function rightNow(op) {
   const r = await rpc('tikit_sync', { p_key: S.db.me.key, p_since: S.db.cursor, p_ops: [op] });
   return [r, curly(r.bad[0]?.why)];
+}
+// Asking for a simple settle, or answering one. It can't wait for signal, because the amounts have to be right when it happens.
+export async function settle3(op) {
+  const [, why] = await rightNow(op);
+  await still();
+  await sync();
+  poke();
+  return why;
 }
 // The answer to someone logging in: yes, with the number that's on their screen, or no.
 export async function answer(id, yes, num) {

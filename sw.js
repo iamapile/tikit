@@ -60,7 +60,8 @@ self.addEventListener('fetch', e => {
 self.addEventListener('push', e => {
   let n = {};
   try { n = e.data.json().notification; } catch { }
-  e.waitUntil(self.registration.showNotification(n.title || 'TIKIT', { body: n.body || '', icon: 'icon-192.png', data: n.navigate }));
+  e.waitUntil(Promise.all([self.registration.showNotification(n.title || 'TIKIT', { body: n.body || '', icon: 'icon-192.png', data: n.navigate }),
+    self.clients.matchAll({ type: 'window' }).then(list => list.forEach(c => c.postMessage({ sync: true })))])); // and if TIKIT's open, it goes and gets it
 });
 self.addEventListener('notificationclick', e => {
   e.notification.close();

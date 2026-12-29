@@ -43,7 +43,7 @@ Whoever taps the number should ask you which one you see, so nobody gets in by p
 
 - **Walkthrough and help.** The first time someone opens their account, TIKIT offers a quick look around. The ? at the top brings it back any time, along with short steps for everything.
 - **Accounts.** Anyone who has your app's address can make one. It takes a name and a username, and it starts empty. If the username's taken, TIKIT asks whether that's you before it makes another.
-- **What an admin can do.** Settings has Accounts, which lists everyone. An admin can let people back in, delete accounts with no tabs on them, and take someone off the public leaderboard. They can see usernames, how many tabs someone has, and when they last opened TIKIT. They can't see what's on tabs they aren't on, or anyone's bank number. When they let someone into an account, anywhere it's still logged in asks whether that was really them.
+- **What an admin can do.** Settings has Accounts, which lists everyone. An admin can let people back in, delete accounts with no tabs on them, and take someone off the public leaderboard. They can see usernames, how many tabs someone has, and when they last opened TIKIT. They can't see what's on tabs they aren't on, anyone's chats, or anyone's bank number. When they let someone into an account, anywhere it's still logged in asks whether that was really them.
 - **Adding people.** Start a tab under any name you like and use it on your own for as long as you want. When you're ready, tap Invite on it.
   - If they have TIKIT, type their username. The tab reaches their phone when they accept.
   - If they don't, send them the link. It lets them make an account and opens the tab.
@@ -52,6 +52,14 @@ Whoever taps the number should ask you which one you see, so nobody gets in by p
 - **Leaving.** You can leave a tab someone else started, from its three dots. It comes off your phone, and they keep their side of it.
 - **Changes.** Each line on a tab is a tik. Whoever added a tik can change or delete it, and everyone sees what changed. Anyone else can dispute it, which pauses it until it's sorted.
 - **Deleted tiks.** They're off the tab and don't count, but nothing disappears without a trace. A tab with deleted tiks has "Show deleted tiks" at the end and in its three dots. It shows who deleted what and when, and whoever added one can bring it back.
+- **Simple settle.** You owe Sam $20, and Sam owes Max $20. So you pay Max, and that clears both. It's in Settle up on a friend's tab, and all three of you have to say yes before anything changes.
+  - Everyone in it needs a one-on-one tab with the other two.
+  - If the amounts are different, as much as fits moves across and the rest stays where it was. Nobody owes more than they did before.
+  - What Sam owes is private. If you ask, you only see the amount once Sam has said yes, and Max only hears about it after that.
+  - Afterwards, one person can't change it. All three can agree to undo it.
+  - To know who it could work for, TIKIT shows you which of your friends have a tab with each other. It never shows what's on it.
+- **Chat.** Friend tabs and group tabs have a chat once someone else has joined, from the speech bubble at the bottom. To ask about one tik, tap it, then "Ask about this". Only people on that tab can read it, and anyone who joins later sees only what's said from then on. Each chat keeps its newest 1,000 messages. Deleting a message removes the words from the database, and you can mute a chat from its three dots.
+- **What the database holds.** Tabs, bank numbers and chats are kept in your Supabase project. The app only shows people what's theirs, but whoever runs that project could look inside it. So don't put passwords or card numbers in a chat.
 - **Interest.** Either person on a tik can ask for interest on it, and it starts only when the other agrees on their own phone. It's added each week or month, on what's still owed. A dispute pauses it, changing the amount means agreeing again, and whoever is owed can stop it.
 - **Leaderboard.** Who tiks the least, who pays the fastest, who's the most generous. Paying back is timed from the oldest debt first, and covering something for the other person counts. Disputed tiks and interest don't count.
 - **The public leaderboard.** Everyone on TIKIT can see it. It shows usernames and places, with how many tiks and how fast people pay. Never amounts, or who a tab is with. Nobody's on it until they've been told, and anyone can come off it, there or in Settings. The ones for your own tabs and groups stay private.
@@ -59,7 +67,8 @@ Whoever taps the number should ask you which one you see, so nobody gets in by p
 - **Reminders.** They go to whoever owes: one after a week, one a day for the next week, then two a day (10 am and 6 pm). The week starts as soon as someone owes, and starts again after each payment.
 - **A friend with a new phone.** Open their tab, press the three dots and choose "can't get in". It shows what to do, and has the link to send them. If they have tabs you can't see, the admin has to let them in instead.
 - **Browsers inside other apps.** Facebook, Instagram and others open links in a browser of their own that can forget people when it's closed, so TIKIT asks to be opened in Safari instead.
-- **Receipts.** They're read on the phone itself, so it's free and works with no signal. Check the items before you save.
+- **Sums.** The number pad adds, takes away, times and divides, so you can type `15 + 22 + 40 ÷ 2` for a shop where some things were shared. Times and divide go first, like an iPhone's calculator, and = ties up everything so far. The sum is saved with the tik, so your friend can see how you got there.
+- **Receipts.** Tap Add, then "Scan receipt", on a one-on-one tab or a group. Tap a person, then what they had. For whatever's left, pick who shares it, so someone who wasn't there isn't charged. Receipts are read on the phone itself, so it's free and works with no signal. Check the items before you save.
 - **Limits.** Because anyone can join, TIKIT takes at most 60 new accounts an hour, and stops taking photos and then new accounts before the free 500 MB is full. Friends with an invite link can still join when it's busy.
 - **Updates.** Phones pick up changes made here by themselves, usually the next time TIKIT is opened. If `database/setup.sql` changes, run it again in Supabase first. It's safe to run twice.
 - **Quiet weeks.** Supabase pauses a free project that nobody uses for a week. With step 6 done, the reminder clock normally keeps it awake. If it does pause, you can restore it from the Supabase dashboard for up to a year.

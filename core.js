@@ -35,6 +35,55 @@ export function toCents(text) {
 }
 export const fromCents = c => c % 100 ? (c / 100).toFixed(2) : String(c / 100);
 
+// ---------- sums on the number pad ----------
+// "15+22+40/2" in cents. Times and divide go before plus and minus, the same as an iPhone's calculator, and brackets go first.
+// It's all whole numbers until the end, so it's never a cent out. A sum that can't be done, like dividing by 0, gives NaN.
+export const isSum = text => /[-+*/(]/.test(text || '');
+export function work(text) {
+  const bits = String(text ?? '').match(/\d+\.?\d*|\.\d*|[-+*/()]/g) || [];
+  let i = 0;
+  const part = () => { // a number, or whatever's in brackets. Nothing if it hasn't been typed yet
+    if (bits[i] === '(') { i++; const v = total(); if (bits[i] === ')') i++; return v; }
+    return /^[\d.]/.test(bits[i] || '') ? [BigInt(toCents(bits[i++])), 100n] : null;
+  };
+  const product = () => {
+    let v = part();
+    while (v && /[*/]/.test(bits[i] || '')) {
+      const by = bits[i++], w = part();
+      if (!w) break;
+      if (by === '/' && !w[0]) throw new RangeError('divided by 0');
+      v = by === '*' ? [v[0] * w[0], v[1] * w[1]] : w[0] < 0n ? [-v[0] * w[1], v[1] * -w[0]] : [v[0] * w[1], v[1] * w[0]];
+    }
+    return v;
+  };
+  const total = () => {
+    let v = product();
+    while (v && /[-+]/.test(bits[i] || '')) {
+      const plus = bits[i++] === '+', w = product();
+      if (!w) break;
+      v = [v[0] * w[1] + (plus ? w[0] : -w[0]) * v[1], v[1] * w[1]];
+    }
+    return v;
+  };
+  try {
+    const [n, d] = total() || [0n, 1n], size = (n < 0n ? -n : n) * 200n;
+    return Number((size + d) / (2n * d)) * (n < 0n ? -1 : 1); // half a cent rounds up
+  } catch { return NaN; }
+}
+const SIGNS = { '+': ' + ', '-': ' \u2212 ', '*': ' \u00d7 ', '/': ' \u00f7 ' };
+export const sumText = text => text.replace(/\d{4,}/g, n => n.replace(/\B(?=(\d{3})+$)/g, ',')).replace(/[-+*/]/g, s => SIGNS[s]);
+// What's on the pad after one more key. Bracketed is what = does: it ties up everything so far, so the next key works on all of it.
+export function press(text, key) {
+  const num = text.match(/[\d.]*$/)[0], done = text.endsWith(')'); // the number being typed
+  if (key === '<') return done ? text.slice(1, -1) : text.slice(0, -1);
+  if (/^[-+*/]$/.test(key)) return text ? text.replace(/[-+*/.]$/, '') + key : '';
+  if (key === '=') { const s = text.replace(/[-+*/.]+$/, ''); return done || !/[-+*/]/.test(s) ? s : `(${s})`; }
+  if (done) return key === '.' ? '0.' : key; // a new number after = starts again
+  if (key === '.') return num.includes('.') ? text : text + (num ? '' : '0') + '.';
+  if (/\.\d\d$/.test(num) || !num.includes('.') && num.length >= 6) return text;
+  return num === '0' ? text.slice(0, -1) + key : text + key;
+}
+
 // ---------- splitting ----------
 // Shares always add back up to the total. Any odd cent goes to whoever is listed first.
 export function evenSplit(cents, ids, first) {

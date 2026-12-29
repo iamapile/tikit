@@ -1,13 +1,53 @@
 // guide.js: the walkthrough, and how to do everything. It's all pretend in here, so nothing touches anyone's real tabs.
 
+// ---------- the simple settle picture ----------
+// Three friends in a triangle. The debt goes through the one in the middle, until everyone says yes and it goes straight across.
+// The three sentences under it light up as it plays, and they're always there to read. yes: who's agreed so far, for a real
+// one, or nothing to play everyone agreeing. rest: what's still owed on the first two lines after. Gives back a way to stop it.
+export function relay(root, { icon, calm, faces, names, sums, rest = [], says, yes }) {
+  const spots = ['p', 'm', 'q'], line = (cls, d, tip) => `<g class="${cls}"><path pathLength="1" d="${d}"/><path class="tip" d="${tip}"/></g>`;
+  root.innerHTML = `<div class="relay"><div class="tri"><svg viewBox="0 0 340 214" aria-hidden="true">${line('a' + (rest[0] ? ' stays' : ''), 'M83.5 130 138 85.8', 'M124.5 85 138.5 84.8 135.4 98.4')}${line('b' + (rest[1] ? ' stays' : ''), 'M202 86 256.5 130', 'M253.9 117.4 257 131 243 130.8')}${line('c', 'M94 154H244', 'M233 144 246 154 233 164')}
+      <g class="coin"><circle r="12"/><text y="5.5">$</text></g></svg>
+      ${spots.map((s, i) => `<p class="${s}${yes?.[i] ? ' yes' : ''}">${faces[i]}<i class="ok">${icon('tick')}</i>${names[i] === 'You' ? '' : `<b>${names[i]}</b>`}</p>`).join('')}${['a', 'b', 'c'].map((s, i) => `<em class="${s}${sums[i] === '?' ? ' huh' : ''}${rest[i] ? ' stays' : ''}">${sums[i]}${rest[i] ? `<b>${rest[i]}</b>` : ''}</em>`).join('')}</div>
+    <ol class="says">${says.map(t => `<li>${t}</li>`).join('')}</ol></div>`;
+  const box = root.firstElementChild, coin = box.querySelector('.coin'), all = [...box.querySelectorAll('.tri p')], lines = box.querySelectorAll('.says li');
+  let timers = [], run = null;
+  const at = (...on) => { box.className = 'relay ' + on.join(' '); lines.forEach((l, i) => l.classList.toggle('lit', on.includes('s' + (i + 1)))); };
+  const quit = () => { timers.forEach(clearTimeout); timers = []; run?.cancel(); };
+  if (calm) { at('a', 'b', 'c', 'across', 's1', 's2', 's3'); return quit; }
+  const spin = (path, ms) => { run?.cancel(); run = coin.animate(path.map(([x, y, o = 1], i) => ({ transform: `translate(${x}px, ${y}px)`, opacity: o, offset: i / (path.length - 1), easing: 'cubic-bezier(.45, 0, .3, 1)' })), { duration: ms, fill: 'both' }); };
+  (function play() {
+    let t = 0;
+    const then = (wait, f) => timers.push(setTimeout(f, t += wait));
+    timers = [];
+    at();
+    run?.cancel();
+    if (!yes) all.forEach(p => p.classList.remove('yes'));
+    then(450, () => at('a', 's1'));
+    then(1700, () => at('a', 'b', 's1', 's2'));
+    then(1700, () => spin([[54, 154, 0], [62, 147], [170, 60], [278, 147], [286, 154, 0]], 2300)); // the long way
+    then(2300, () => { });
+    if (!yes) for (const p of all) then(330, () => p.classList.add('yes'));
+    then(yes ? 100 : 750, () => at('a', 'b', 'c', 'across', 's1', 's2', 's3'));
+    then(1100, () => spin([[54, 154, 0], [66, 154], [274, 154], [286, 154, 0]], 1300)); // straight there
+    then(4300, play);
+  })();
+  return quit;
+}
+// Pretend people, for explaining it.
+export const example = kit => ({
+  ...kit, faces: ['<i class="dot you">You</i>', '<i class="dot" style="--h:205">SA</i>', '<i class="dot" style="--h:312">MA</i>'], names: ['You', 'Sam', 'Max'],
+  sums: ['$20', '$20', '$20'], says: ['You owe Sam $20', 'Sam owes Max $20', 'So you pay Max, and that clears both'], yes: null
+});
+
 // ---------- the walkthrough ----------
 const CARD = [340, 404]; // each picture is drawn at this size, then scaled to fit the phone
 
 export function tour(root, kit, { you, them, keeper, admin, end, done }) {
   const { icon, tee, big, money, tone, WARN, roll, calm } = kit;
-  let step = 0, timers = [];
+  let step = 0, timers = [], playing = null;
   const later = (ms, f) => { if (calm) f(); else timers.push(setTimeout(f, ms)); };
-  const quit = () => { timers.forEach(clearTimeout); timers = []; };
+  const quit = () => { timers.forEach(clearTimeout); timers = []; playing?.(); playing = null; };
   const el = html => { const d = document.createElement('div'); d.innerHTML = html; return d.firstElementChild; };
 
   // A tab with a friend, made of the same pieces as the real thing.
@@ -59,7 +99,7 @@ export function tour(root, kit, { you, them, keeper, admin, end, done }) {
         next();
         card.append(t.box, ask);
       } },
-    { title: 'You both see it', say: 'Invite your friend with their username or a link. Then either of you can add to the tab, and it shows on both phones.',
+    { title: 'You both see it', say: 'Invite your friend with their username or a link. Then you can both add to the tab, see the same thing, and chat about it.',
       draw(card) {
         const a = tab(them, { show: 2 }), b = tab(you, { show: 2 }), A = phone('Your phone'), B = phone(`${them}\u2019s phone`);
         A.firstElementChild.append(a.box); B.firstElementChild.append(b.box);
@@ -90,6 +130,12 @@ export function tour(root, kit, { you, them, keeper, admin, end, done }) {
           later(650, () => { const s = el(`<div class="stamp"><span>${icon('tick')}</span><b>All square</b></div>`); card.append(s); });
         });
         card.append(t.box, b);
+      } },
+    { title: 'Simple settle', say: 'When a debt goes through someone in the middle, skip them. It only happens if all three of you say yes.',
+      draw(card) {
+        const box = el('<div class="slot"></div>');
+        card.append(box);
+        playing = relay(box, example({ icon, calm }));
       } },
     { title: admin ? 'Getting friends back in' : 'Getting back in', say: admin ? 'There\u2019s no password. When a friend\u2019s locked out, they type their username and a number comes up. Tap the same number on your phone, and they\u2019re back in.' : `There\u2019s no password. Type your username and a number comes up. Tap the same number where you\u2019re still logged in, or ask ${keeper || 'a friend'} to, and everything\u2019s back.`,
       draw(card) {
@@ -173,12 +219,15 @@ export function tour(root, kit, { you, them, keeper, admin, end, done }) {
 export function how({ on, app, browser, keeper, admin, icon, homeSteps }) { // on: logged in. app: opened from the Home Screen
   const person = icon('person'), more = icon('more'), who = keeper ? `<em>${keeper}</em>` : 'a friend';
   const tabs = ['Using a tab', [
-    { id: 'add', q: 'Add something someone owes', s: ['Open your tab with them and tap <b>Add</b>.', 'Type how much, and what it was for.', 'Tap who owes it. It shows on both your phones.'], go: ['Add something', 'add'] },
+    { id: 'add', q: 'Add something someone owes', s: ['Open your tab with them and tap <b>Add</b>.', 'Type how much, and what it was for.', 'Tap who owes it. It shows on both your phones.'], note: 'The number pad does sums. After a big shop, put in their things, plus half of what you shared: 15 + 22 + 40 \u00f7 2.', go: ['Add something', 'add'] },
+    { id: 'scan', q: 'Scan a receipt', s: ['Tap <b>Add</b>, then <b>Scan receipt</b> at the top. It works one-on-one and in groups.', 'Tap a person, then what they had. For things people shared, tap <b>Shared</b> first.', 'Anything left? Pick who shares it at the bottom, then tap <b>Split it with \u2026</b>'], note: 'In a group, you can leave out anyone who wasn\u2019t there. Whoever paid is at the top, so tap that if it wasn\u2019t you.', go: ['Scan one', 'add'] },
     { id: 'start', q: 'Start a tab with someone', s: ['On the first screen, tap <b>Start a tab with someone</b>.', 'Type their name. You can use the tab on your own for as long as you like.', 'When you want them to see it too, tap <b>Invite</b> on it.'], go: ['Start a tab', 'new-friend'] },
     { id: 'invite', q: 'Get a friend onto a tab', s: ['Open the tab and tap <b>Invite</b>.', 'If they have TIKIT, type their username. If they don\u2019t, send them the link.', 'Once they say yes, the tab\u2019s on both your phones.'], note: 'Together right now? Tap <b>Start a tab with someone</b>, then <b>Scan a code</b> or <b>Bump phones</b>.' },
-    { id: 'split', q: 'Split a bill', s: ['Tap <b>Add</b>, type the total, then tap <b>Split a bill</b>.', 'Pick who paid. Leave <b>Even split</b> ticked and you\u2019re done.', 'If people had different things, untick it. Type what each person owes, or tap <b>Scan the receipt</b> and tap who had what.'], go: ['Split something', 'add'] },
+    { id: 'split', q: 'Split a bill', s: ['Tap <b>Add</b>, type the total, then tap <b>Split a bill</b>. In a group, tap <b>Next</b>.', 'Pick who paid. Leave <b>Even split</b> ticked, and untick anyone who wasn\u2019t in it.', 'If people had different things, untick <b>Even split</b> and type what each person owes.'], go: ['Split something', 'add'] },
     { id: 'group', q: 'Share costs in a group', s: ['On the first screen, tap <b>Start a group tab</b>, and put everyone in.', 'Everyone adds what they paid for.', 'Tap <b>Settle up</b> to see who pays who, in the fewest payments.'], go: ['Start a group tab', 'new-trip'] },
     { id: 'pay', q: 'Pay someone back', s: ['Open the tab and tap <b>Settle up</b>. Their bank number\u2019s there to copy.', 'Pay them in your bank\u2019s app. TIKIT never moves money.', 'Come back and tap <b>I paid \u2026</b> to take it off the tab.'] },
+    { id: 'simple', q: 'Simple settle, for three friends', scene: true, s: ['Open your tab with one of them, and tap <b>Settle up</b>, then <b>Simple settle</b>.', 'Pick who else is in it. All three of you need a one-on-one tab with each other.', 'TIKIT asks them. Once everyone\u2019s said yes, the tabs change by themselves.'], note: 'Nobody pays more than they owed before, and nobody sees what\u2019s on a tab they aren\u2019t on. You see an amount once whoever owes it says yes.' },
+    { id: 'chat', q: 'Message a friend, or a group', s: [`Open the tab and tap ${icon('chat')} at the bottom.`, 'Type your message and tap the arrow.', 'To ask about one tik, tap the tik, then <b>Ask about this</b>.'], note: `Only the people on that tab can see it, once they\u2019ve joined. To stop the notifications, open the chat, tap ${more}, then <b>Mute</b>.` , go: ['Open my chats', 'go', { to: 'chats' }] },
     { id: 'wrong', q: 'Something on a tab is wrong', s: ['Tap the tik, then <b>Dispute this</b>.', 'It stops counting, and whoever added it gets told.', 'They can fix it, or you can tap <b>It\u2019s fine, count it</b>.'] },
     { id: 'delete', q: 'Change, delete or bring back a tik', s: ['Tap a tik you added, then <b>Edit</b> or <b>Delete</b>.', 'Deleted ones are at the end of the tab. Tap <b>Show \u2026 deleted tiks</b>.', 'Tap one of yours, then <b>Bring it back</b>.'] },
     { id: 'interest', q: 'Charge interest', s: ['Tap the tik, then <b>Add interest</b>.', 'Pick how much, and how often.', 'It only starts if the other person agrees.'] },
@@ -196,13 +245,13 @@ export function how({ on, app, browser, keeper, admin, icon, homeSteps }) { // o
     { id: 'else', q: 'Use TIKIT on another phone, or in Safari too', s: ['Open TIKIT there, tap <b>I have an account</b>, and type your username.', 'It shows a number. Here, tap <b>\u2026 is logging in</b> at the top, then the same number.'], go: ['Show me', 'log-in-else'] },
     { id: 'out', q: 'Log out, or switch accounts', s: [`Tap ${person}, then <b>Log out</b> at the bottom.`, 'To be someone else, tap <b>Use another account</b>.', 'To come back, tap your name.'], go: ['Log out', 'log-out'] },
     { id: 'lost', q: 'Be ready in case I lose my phone', s: [`Tap ${person}, then <b>Log in elsewhere</b>.`, 'Tap <b>Copy my private link</b>, and save it in your Notes.', 'Opening it on a new phone logs you straight in, so don\u2019t send it to anyone.'], go: ['Show me', 'log-in-else'] },
-    ...admin ? [{ id: 'admin', q: 'Look after accounts', s: [`Tap ${person}, then <b>Accounts</b>.`, 'Tap someone to delete an empty account, or take them off the leaderboard.'], note: 'You can see usernames and when people last opened TIKIT. You can\u2019t see what\u2019s on their tabs.', go: ['Show me', 'go', { to: 'people' }] }] : []
+    ...admin ? [{ id: 'admin', q: 'Look after accounts', s: [`Tap ${person}, then <b>Accounts</b>.`, 'Tap someone to delete an empty account, or take them off the leaderboard.'], note: 'You can see usernames and when people last opened TIKIT. You can\u2019t see their tabs or their chats.', go: ['Show me', 'go', { to: 'people' }] }] : []
   ]];
   const setUp = ['Setting up', [
     { id: 'home', q: 'Put TIKIT on my Home Screen', s: app ? ['It\u2019s there already. That\u2019s where you opened it from.'] : homeSteps, ...(browser && !app && on ? { go: ['Show me', 'home-screen'] } : {}) },
     { id: 'bell', q: 'Get notifications', s: ['Open TIKIT from your Home Screen. iPhones only allow them there.', `Tap ${person}, then tick <b>Tell me what\u2019s new</b>.`, 'Still nothing? Look for TIKIT under Notifications in your iPhone\u2019s Settings.'] },
     { id: 'bank', q: 'Let friends see my bank number', s: [`Tap ${person} and type it under <b>Your bank number</b>.`, 'Friends you share a tab with see it when they go to pay you.'], go: ['Add it', 'bank-edit', { id: 'me' }] },
-    ...keeper && !admin ? [{ id: 'keeper', q: `What ${keeper} can see`, s: [`${keeper} looks after TIKIT, so they can let you back in, and delete accounts with nothing on them.`, 'They can see your username, and when you last opened TIKIT.', 'They can\u2019t see your bank number, or anything on tabs they aren\u2019t on.', 'If they ever let someone into your account, TIKIT asks you whether it was you.'] }] : []
+    ...keeper && !admin ? [{ id: 'keeper', q: `What ${keeper} can see`, s: [`${keeper} looks after TIKIT, so they can let you back in, and delete accounts with nothing on them.`, 'They can see your username, and when you last opened TIKIT.', 'They can\u2019t see your bank number, your chats, or anything on tabs they aren\u2019t on.', 'If they ever let someone into your account, TIKIT asks you whether it was you.'], note: `Everything\u2019s kept in a private database that ${keeper} set up, so don\u2019t put passwords or card numbers in a chat.` }] : []
   ]];
   return on ? [tabs, getIn, setUp] : [getIn, setUp, tabs];
 }
