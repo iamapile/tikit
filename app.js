@@ -78,6 +78,9 @@ function dot(id) {
 }
 const askBar = e => `<button class="duty-bar" data-do="entry" data-id="${e.id}">${icon('rate')}<span><b>${esc(nameOf(e.interest.by))} wants to add interest</b><span>${say(e.interest)} on ${esc(titleOf(e))}</span></span>${icon('next')}</button>`;
 const wants = () => (S.db.asks || []).map(a => `<button class="duty-bar" data-do="wants" data-id="${a.person}">${icon('invite')}<span><b>${esc(a.name)} wants to share a tab</b><span>@${esc(a.handle)}${a.group ? `, for ${esc(a.group)}` : ''}</span></span>${icon('next')}</button>`).join('');
+// Someone who can't get into a tab you're on, and a login that a friend said was you.
+const doors = tabs => (S.db.knocks || []).filter(k => !tabs || tabs.includes(k.tab)).map(k => `<button class="duty-bar" data-do="door" data-id="${k.id}">${icon('person')}<span><b>${esc(k.name)} can\u2019t get into ${S.db.tabs[k.tab]?.kind === 'trip' ? esc(S.db.tabs[k.tab].name) : 'your tab'}</b><span>Let them back in</span></span>${icon('next')}</button>`).join('');
+const strange = () => (S.db.lets || []).slice(0, 1).map(l => `<button class="duty-bar" data-do="was-it-you">${icon('phone')}<span><b>${esc(l.by)} let you in elsewhere</b><span>Was that you?</span></span>${icon('next')}</button>`).join('');
 // Names in a tab with nobody behind them yet.
 const missing = t => t.members.filter(m => !isMe(m) && !S.db.people[m]?.uid);
 const invited = id => !!S.db.asked?.includes(id);
@@ -110,7 +113,7 @@ function home() {
     <header class="bar">${MARK}${status()}<span class="tools"><button class="glass" data-do="go" data-to="board" aria-label="Leaderboard">${icon('podium')}</button><button class="glass" data-do="me" aria-label="Your settings${S.db.me.bank ? '' : ', bank number not added'}">${icon('person')}${S.db.me.bank ? '' : '<i class="pip"></i>'}</button></span></header>
     <section class="hero"><p class="lead">${!list.length ? 'No tabs yet' : c > 0 ? 'Overall, you\u2019re owed' : c < 0 ? 'Overall, you owe' : 'You\u2019re all square'}</p>${net(c)}</section>
     ${tee(owe, owed, 'You owe', 'You\u2019re owed')}<i class="post"></i>
-    ${wants()}${duties().map(e => `<button class="duty-bar" data-do="entry" data-id="${e.id}">${icon('camera')}<span><b>You\u2019re scanning the receipt</b><span>${esc(titleOf(e))}, ${esc(S.db.tabs[e.tab].name || nameOf(S.db.tabs[e.tab].members.find(m => !isMe(m))))}</span></span>${icon('next')}</button>`).join('')}${asks().map(askBar).join('')}${setUp()}${list.length && !S.db.me.bank ? `<button class="duty-bar flag" data-do="bank-edit" data-id="me">${icon('flag')}<span><b>You haven\u2019t added your bank number</b></span>${icon('next')}</button>` : ''}
+    ${doors()}${strange()}${wants()}${duties().map(e => `<button class="duty-bar" data-do="entry" data-id="${e.id}">${icon('camera')}<span><b>You\u2019re scanning the receipt</b><span>${esc(titleOf(e))}, ${esc(S.db.tabs[e.tab].name || nameOf(S.db.tabs[e.tab].members.find(m => !isMe(m))))}</span></span>${icon('next')}</button>`).join('')}${asks().map(askBar).join('')}${setUp()}${list.length && !S.db.me.bank ? `<button class="duty-bar flag" data-do="bank-edit" data-id="me">${icon('flag')}<span><b>You haven\u2019t added your bank number</b></span>${icon('next')}</button>` : ''}
     <section class="list"><h2>One-on-one tabs</h2>${list.map(row).join('')}
       <button class="row plain" data-do="new-friend">${icon('plus')}<span class="txt"><b>Start a tab with someone</b></span></button></section>
     <section class="list"><h2>Group tabs</h2>${trips.map(ticket).join('')}
@@ -122,7 +125,8 @@ const lower = s => s === 'Today' || s === 'Yesterday' ? s.toLowerCase() : s;
 function setUp() { // what a new person still has to do
   const { me } = S.db, bar = (pic, to, a, b) => `<button class="duty-bar" data-do="${to}">${icon(pic)}<span><b>${a}</b><span>${b}</span></span>${icon('next')}</button>`;
   if (!SHARED || !me.joined) return '';
-  return (!installed() ? BROWSER && !me.homed ? bar('share', 'home-screen', 'Finish setting up', 'Put TIKIT on your Home Screen') : ''
+  return (!installed() ? BROWSER === 'inside' ? bar('share', 'home-screen', 'Open TIKIT in ' + OUT, `${APP || 'This app'} can forget you when you close it`)
+      : BROWSER && !me.homed ? bar('share', 'home-screen', 'Finish setting up', 'Put TIKIT on your Home Screen') : ''
     : Store.canNotify() && Notification.permission === 'default' ? bar('bell', 'bell-on', 'Turn on notifications', 'So you know when a tab changes') : '')
     + (me.handle && !friends().length && !tabsOf('trip').length ? bar('code', 'my-code', `You\u2019re @${esc(me.handle)}`, 'Tell friends, so they can invite you') : '');
 }
@@ -131,6 +135,26 @@ function ticket(t) {
   return `<button class="ticket" data-do="go" data-to="trip-${t.id}"><span class="txt"><b>${esc(t.name)}</b><span>${esc(and([...t.members].sort((a, b) => isMe(b) - isMe(a)).map(nameOf)))}</span></span>
     ${busy ? WARN : ''}<span class="stub ${tone(c)}">${c ? C.money(c, true) : 'Square'}</span></button>`;
 }
+
+// ---------- deleted tiks ----------
+// They're kept out of sight until someone asks to see them, and they never count.
+let bin = null; // the screen they're showing on
+const binned = tabs => Object.values(S.db.entries).filter(e => e.gone && tabs.includes(e.tab) && e.kind !== 'swap' && !(e.kind === 'interest' && S.db.entries[e.of]?.gone)).sort((a, b) => b.gone - a.gone);
+const binName = n => `${n} deleted tik${n === 1 ? '' : 's'}`;
+const paidLine = e => { const to = Object.keys(e.shares)[0]; return `${nameOf(e.payer)} paid ${isMe(to) ? 'you' : nameOf(to)}`; };
+const wasFor = e => C.debtsOf({ ...e, gone: null }, true).reduce((n, d) => n + (isMe(d.to) ? d.cents : isMe(d.from) ? -d.cents : 0), 0); // your side of it, back when it counted
+const binnedBy = e => `Deleted by ${isMe(e.by) ? 'you' : esc(nameOf(e.by))}, ${lower(C.ago(e.gone))}`;
+function binHtml(tabs) {
+  const list = binned(tabs);
+  if (!list.length) return '';
+  if (bin !== where()) return `<section class="list bin"><button class="row plain quiet" data-do="bin">${icon('clock')}<span class="txt"><b>Show ${binName(list.length)}</b></span></button></section>`;
+  const row = e => {
+    const pair = S.db.tabs[e.tab].kind === 'pair', c = wasFor(e);
+    return `<button class="row" data-do="entry" data-id="${e.id}"><span class="cat">${e.kind === 'pay' ? icon('tick') : catIcon(e.cat)}</span><span class="txt"><b><s>${esc(e.kind === 'pay' ? paidLine(e) : e.kind === 'interest' ? 'Interest on ' + titleOf(e) : titleOf(e))}</s></b><span>${binnedBy(e)}</span></span><span class="amt${pair && e.kind !== 'pay' ? ' ' + tone(c) : ''}"><s>${pair && e.kind !== 'pay' ? C.money(c, true) : C.money(e.cents)}</s></span></button>`;
+  };
+  return `<section class="list bin"><h2>Deleted<button class="link" data-do="bin">Hide</button></h2><p class="hint">Deleted tiks don\u2019t count towards the total.</p>${list.map(row).join('')}</section>`;
+}
+const binRow = tabs => { const n = binned(tabs).length; return n && ['clock', bin === where() ? `Hide ${binName(n)}` : `Show ${binName(n)}`, 'bin']; };
 
 // ---------- one friend: the T ----------
 function friendView(k) {
@@ -148,13 +172,14 @@ function friendView(k) {
   return {
     cls: 'friend', html: `
     ${bar(name, `<button class="glass" data-do="friend-menu" data-id="${f.key}" aria-label="More">${icon('more')}</button>`)}
-    ${asks().filter(e => S.db.tabs[e.tab].kind === 'pair' ? f.tabs.includes(e.tab) : keyOf(e.interest.by) === f.key).map(askBar).join('')}
+    ${doors(f.tabs)}${asks().filter(e => S.db.tabs[e.tab].kind === 'pair' ? f.tabs.includes(e.tab) : keyOf(e.interest.by) === f.key).map(askBar).join('')}
     ${match ? `<button class="duty-bar" data-do="invite" data-id="${f.key}" data-uid="${match.uid}">${icon('invite')}<span><b>${esc(match.name)} is on TIKIT now</b><span>Invite them to this tab</span></span>${icon('next')}</button>` : !joined && t0 ? guest(t0, f.key) : ''}
     <section class="hero"><p class="lead">${lead(book.net, name)}</p>${net(book.net)}</section>
     ${tee(book.mine, book.they, 'You owe', `${esc(first(name))} owes`)}
     <ol class="stem${book.rows.length ? '' : ' bare'}">${groups(now, name, top)}
       ${past.length ? `<li class="square"><span>${icon('tick')}</span><b>All square</b><small>${C.dayText(C.dayOf(book.squareAt))}</small></li>${groups(past, name, top, true)}` : ''}
       ${book.rows.length ? '' : `<li class="empty"><b>Nothing here yet</b><span>What you owe goes on the left. What ${esc(first(name))} owes goes on the right.</span></li>`}</ol>
+    ${binHtml(f.tabs)}
     <footer class="dock">${pay ? `<button class="mid" data-do="pay" data-id="${f.key}">Settle up</button>` : ''}<button class="big" data-do="add" data-id="${f.key}">${icon('plus')}Add</button></footer>` };
 }
 // Direct entries first, then each trip under its own header.
@@ -212,12 +237,13 @@ function tripView(id) {
     cls: 'trip', html: `
     ${bar(t.name, `<button class="glass" data-do="trip-menu" data-id="${id}" aria-label="More">${icon('more')}</button>`)}
     ${t.example ? '<p class="note">This group tab is an example. <button class="link" data-do="drop-example">Remove it</button></p>' : ''}
-    ${asks(id).map(askBar).join('')}${guest(t, id)}
+    ${doors([id])}${asks(id).map(askBar).join('')}${guest(t, id)}
     <section class="hero"><p class="lead">${c > 0 ? 'You get back' : c < 0 ? 'You owe' : 'You\u2019re square'}</p>${net(c)}</section>
     ${tee(left, right, 'You owe', 'You\u2019re owed')}
     ${mine.length ? `<ol class="stem ppl">${mine.map(([k, n]) => `<li class="twig ${tone(n)}"><button data-do="go" data-to="friend-${k}" style="--w:${Math.max(3, Math.abs(n) / top * 100).toFixed(1)}%"><i></i><b>${C.money(n, true)}</b><span>${esc(nameOf(k))}</span></button></li>`).join('')}</ol>` : '<i class="post"></i>'}
     ${b.each.length ? `<section class="list"><h2>Everyone<button class="link" data-do="go" data-to="board-${id}">${icon('podium')}Leaderboard</button></h2><div class="stand">${all4.map(([k, n]) => `<p>${dot(k)}<b>${esc(nameOf(k))}</b><span>${n > 0 ? `${k === me ? 'Get' : 'Gets'} back <em>${C.money(n)}</em>` : n < 0 ? `${k === me ? 'Owe' : 'Owes'} <em>${C.money(-n)}</em>` : 'Square'}</span></p>`).join('')}</div></section>` : ''}
     <section class="list"><h2>Everything<span>${C.money(b.spent)} spent</span></h2>${all.map(row).join('') || '<p class="none">Nothing yet. Add the first thing someone paid for.</p>'}</section>
+    ${binHtml([id])}
     <footer class="dock">${b.few.length ? `<button class="mid" data-do="settle" data-id="${id}">Settle up</button>` : ''}<button class="big" data-do="add" data-trip="${id}">${icon('plus')}Add</button></footer>` };
 }
 
@@ -264,7 +290,8 @@ function back() {
 addEventListener('touchstart', e => { swiped = e.touches[0].clientX < 28 ? Date.now() : 0; }, { passive: true });
 addEventListener('hashchange', () => {
   const r = where();
-  if (r.startsWith('join-') || r.startsWith('add-') || r.startsWith('me-')) return location.reload();
+  if (linkIn(r) || ownLink(r)) return location.reload();
+  if (!S.db || SHARED && !S.db.me.joined) return; // nobody's logged in, so there's nowhere to go
   if (history.state?.n === undefined) history.replaceState({ n: ++deep }, ''); else deep = history.state.n;
   if (route(r)) return;
   closeAll();
@@ -281,10 +308,11 @@ function route(r) {
   history.replaceState(history.state, '', '#' + to);
   trail = ['home', to];
   paint();
-  if (e && !e.gone) entrySheet(e.id);
+  if (e) entrySheet(e.id);
   return true;
 }
 function paint(dir) {
+  bin = null;
   follow();
   const v = view(where()), old = cur, el = document.createElement('div');
   el.className = 'screen ' + v.cls;
@@ -586,7 +614,7 @@ function itemsHtml() {
 // ---------- one entry ----------
 function entrySheet(id) {
   const s = sheet({ cls: 'entry', label: 'Tik', html: entryHtml(id), closed: () => { watch = null; } });
-  watch = () => S.db.entries[id] && !S.db.entries[id].gone ? s.set(entryHtml(id)) : s.close();
+  watch = () => S.db.entries[id] ? s.set(entryHtml(id)) : s.close();
   loadPhoto(id);
 }
 let watch = null;
@@ -597,33 +625,34 @@ async function loadPhoto(id) {
 }
 function entryHtml(id) {
   const e = S.db.entries[id], t = S.db.tabs[e.tab], me = S.db.me.id, mine = e.by === me, them = t.members.filter(m => !isMe(m));
-  const alone = them.every(m => !S.db.people[m]?.uid), c = C.debtsOf(e, true).reduce((n, d) => n + (keyOf(d.to) === me ? d.cents : keyOf(d.from) === me ? -d.cents : 0), 0);
+  const alone = them.every(m => !S.db.people[m]?.uid), c = wasFor(e), gone = !!e.gone;
   const added = chargesOn(id).reduce((n, x) => n + x.cents * (isMe(x.payer) ? 1 : isMe(Object.keys(x.shares)[0]) ? -1 : 0), 0);
   const who = Object.keys(e.shares || {}), pair = t.kind === 'pair', other = nameOf(them[0]);
-  const title = e.kind === 'interest' ? 'Interest on ' + titleOf(e) : e.kind === 'pay' ? `${nameOf(e.payer)} paid ${isMe(who[0]) ? 'you' : nameOf(who[0])}` : e.kind === 'swap' ? 'Switched to fewest payments' : titleOf(e);
-  const word = e.kind === 'owe' ? lead(c, other) + (added ? `, with ${C.money(Math.abs(added))} interest` : '') : e.kind === 'interest' ? 'Added by the interest you both agreed to' : e.kind === 'split' ? `${esc(nameOf(e.payer))} paid` : e.kind === 'pay' ? 'Comes off what\u2019s owed' : '';
+  const title = e.kind === 'interest' ? 'Interest on ' + titleOf(e) : e.kind === 'pay' ? paidLine(e) : e.kind === 'swap' ? 'Switched to fewest payments' : titleOf(e);
+  const word = gone ? '' : e.kind === 'owe' ? lead(c, other) + (added ? `, with ${C.money(Math.abs(added))} interest` : '') : e.kind === 'interest' ? 'Added by the interest you both agreed to' : e.kind === 'split' ? `${esc(nameOf(e.payer))} paid` : e.kind === 'pay' ? 'Comes off what\u2019s owed' : '';
   const items = e.split?.mode === 'items' ? e.split.items || [] : [];
-  const canStop = e.kind !== 'swap' && !e.dispute && (!mine || alone);
+  const canStop = !gone && e.kind !== 'swap' && !e.dispute && (!mine || alone);
   const DID = { interest: 'asked for', agree: 'agreed to', refuse: 'said no to', stop: 'stopped' };
   const log = (e.log || []).map((l, i, a) => ({ ...l, text: l.did ? `${DID[l.did]} ${say(l)} interest` : changed(l.was, a.slice(i + 1).find(x => x.was?.cents !== undefined)?.was || e) })).filter(l => l.text).reverse();
-  return `${top('', 'Close', mine && (e.kind === 'owe' || e.kind === 'split') ? `<button class="link" data-do="edit" data-id="${id}">Edit</button>` : '')}
+  return `${top('', 'Close', mine && !gone && (e.kind === 'owe' || e.kind === 'split') ? `<button class="link" data-do="edit" data-id="${id}">Edit</button>` : '')}
     <div class="scroll"><div class="head"><span class="cat">${e.kind === 'pay' ? icon('tick') : e.kind === 'swap' ? icon('swap') : catIcon(e.cat)}</span><h2>${esc(cap(title))}</h2>
-      ${e.kind === 'swap' ? '<p>Everyone is up or down exactly what they were. There are just fewer payments to make.</p>' : `<p class="net ${e.kind === 'owe' && !e.dispute ? tone(c) : 'even'}${e.dispute ? ' cut' : ''}" style="--n:7">${big(e.kind === 'owe' ? c + added : e.cents).replace(e.kind === 'owe' ? '' : '+', '')}</p><p>${word}</p>`}</div>
-    ${e.dispute ? `<div class="alarm">${WARN}<p><b>Paused</b><span>${mine && e.dispute.by === me ? `${esc(other)} disputes this` : e.dispute.by === me ? 'You dispute this' : `${esc(nameOf(e.dispute.by))} disputes this`}, so it isn\u2019t counted until it\u2019s sorted.</span>${e.dispute.note ? `<q>${esc(e.dispute.note)}</q>` : ''}</p>
+      ${e.kind === 'swap' ? '<p>Everyone is up or down exactly what they were. There are just fewer payments to make.</p>' : `<p class="net ${e.kind === 'owe' && !e.dispute && !gone ? tone(c) : 'even'}${e.dispute || gone ? ' cut' : ''}" style="--n:7">${big(e.kind === 'owe' ? c + added : e.cents).replace(e.kind === 'owe' ? '' : '+', '')}</p><p>${word}</p>`}</div>
+    ${gone ? `<div class="binbox">${icon('bin')}<p><b>Deleted</b><span>By ${mine ? 'you' : esc(nameOf(e.by))}, ${lower(C.ago(e.gone))}. It isn\u2019t counted.</span></p>${mine ? `<button class="pill" data-do="restore" data-id="${id}">Bring it back</button>` : ''}</div>`
+      : e.dispute ? `<div class="alarm">${WARN}<p><b>Paused</b><span>${mine && e.dispute.by === me ? `${esc(other)} disputes this` : e.dispute.by === me ? 'You dispute this' : `${esc(nameOf(e.dispute.by))} disputes this`}, so it isn\u2019t counted until it\u2019s sorted.</span>${e.dispute.note ? `<q>${esc(e.dispute.note)}</q>` : ''}</p>
       ${e.dispute.by === me ? `<button class="pill" data-do="clear" data-id="${id}">It\u2019s fine, count it</button>` : mine ? `<button class="pill" data-do="edit" data-id="${id}">Fix it</button>` : ''}</div>` : ''}
-    ${e.scanBy ? `<div class="duty">${dot(e.scanBy)}<p><b>${isMe(e.scanBy) ? 'You\u2019re scanning the receipt' : `Waiting for ${esc(nameOf(e.scanBy))}`}</b><span>Counts once it\u2019s split</span></p><button class="pill" data-do="who-scans" data-id="${id}">Change</button></div><button class="big" data-do="fill" data-id="${id}">${icon('camera')}${isMe(e.scanBy) ? 'Scan the receipt' : 'Scan it myself'}</button>` : ''}
+    ${e.scanBy && !gone ? `<div class="duty">${dot(e.scanBy)}<p><b>${isMe(e.scanBy) ? 'You\u2019re scanning the receipt' : `Waiting for ${esc(nameOf(e.scanBy))}`}</b><span>Counts once it\u2019s split</span></p><button class="pill" data-do="who-scans" data-id="${id}">Change</button></div><button class="big" data-do="fill" data-id="${id}">${icon('camera')}${isMe(e.scanBy) ? 'Scan the receipt' : 'Scan it myself'}</button>` : ''}
     ${e.kind === 'split' && who.length ? `<div class="shares">${who.filter(i => e.shares[i]).map(i => `<div class="share">${dot(i)}<b>${esc(nameOf(i))}</b><span>${C.money(e.shares[i])}</span></div>`).join('')}</div>` : ''}
     ${items.length ? `<h3>What everyone had</h3><div class="had">${items.map(i => `<p><b>${esc(i.name)}</b><span>${esc(i.who.length === t.members.length && i.who.length > 2 ? 'Everyone' : and(i.who.map(nameOf)))}</span><em>${C.money(i.cents)}</em></p>`).join('')}</div>` : ''}
     ${rateBox(e, t)}
     <div id="slip"></div>
-    <dl><div><dt>Date</dt><dd>${C.dayText(e.kind === 'interest' ? C.dayOf(e.at) : e.day)}</dd></div>${e.kind === 'owe' || e.kind === 'split' ? `<div><dt>Category</dt><dd>${esc(C.catName(e.cat))}</dd></div>` : ''}<div><dt>Added by</dt><dd>${mine ? 'You' : esc(nameOf(e.by))}, ${C.ago(e.at)}</dd></div>${pair ? '' : `<div><dt>Group tab</dt><dd>${esc(t.name)}</dd></div>`}</dl>
+    <dl>${gone && e.dispute ? `<div><dt>Disputed by</dt><dd>${isMe(e.dispute.by) ? mine ? esc(other) : 'You' : esc(nameOf(e.dispute.by))}</dd></div>${e.dispute.note ? `<div><dt>Why</dt><dd>${esc(e.dispute.note)}</dd></div>` : ''}` : ''}<div><dt>Date</dt><dd>${C.dayText(e.kind === 'interest' ? C.dayOf(e.at) : e.day)}</dd></div>${e.kind === 'owe' || e.kind === 'split' ? `<div><dt>Category</dt><dd>${esc(C.catName(e.cat))}</dd></div>` : ''}<div><dt>Added by</dt><dd>${mine ? 'You' : esc(nameOf(e.by))}, ${C.ago(e.at)}</dd></div>${pair ? '' : `<div><dt>Group tab</dt><dd>${esc(t.name)}</dd></div>`}</dl>
     ${log.length ? `<h3>Changes</h3><div class="log">${log.map(l => `<p>${esc(cap(nameOf(l.by)))} ${esc(l.text)}<span>${C.ago(l.at)}</span></p>`).join('')}</div>` : ''}
-    <div class="acts">${canStop ? `<button class="soft warnish" data-do="dispute" data-id="${id}">${WARN}${mine ? `${esc(pair ? other : 'Someone')} disputes this` : 'Dispute this'}</button>` : ''}${mine ? `<button class="soft" data-do="delete" data-id="${id}">${icon('bin')}Delete</button>` : ''}</div></div>`;
+    <div class="acts">${canStop ? `<button class="soft warnish" data-do="dispute" data-id="${id}">${WARN}${mine ? `${esc(pair ? other : 'Someone')} disputes this` : 'Dispute this'}</button>` : ''}${mine && !gone ? `<button class="soft" data-do="delete" data-id="${id}">${icon('bin')}Delete</button>` : ''}</div></div>`;
 }
 // ---------- interest ----------
 function rateBox(e, t) {
   const me = mineIn(t), id = e.id, terms = e.interest;
-  if (!['owe', 'split'].includes(e.kind) || e.dispute || e.scanBy || !onTik(e, me)) return '';
+  if (e.gone || !['owe', 'split'].includes(e.kind) || e.dispute || e.scanBy || !onTik(e, me)) return '';
   if (!terms) return `<button class="soft" data-do="interest" data-id="${id}">${icon('rate')}Add interest</button>`;
   const lender = me === e.payer, owe = C.owers(e), on = owe.filter(p => C.runsFrom(e, p)), by = nameOf(terms.by), charges = chargesOn(id);
   const each = c => `${C.money(C.interestOn(c, terms.rate))} a ${terms.every}`;
@@ -769,10 +798,12 @@ async function lookUp(text) {
 }
 const askThem = (person, who) => who.uid && act(who.known ? { t: 'link', person, uid: who.uid } : { t: 'ask', person, uid: who.uid });
 const opened = text => { // what a scanned code or pasted link leads to
-  const m = String(text).match(/#(add|join)-([0-9a-f]{20})\b/);
-  if (!m) return false;
+  const own = ownLink((String(text).split('#')[1] || '').split(/\s/)[0]), m = String(text).match(/#(add|join)-([0-9a-f]{20})\b/);
+  if (!own && !m) return false;
   closeAll();
-  m[1] === 'join' ? joining(m[2]) : meeting(m[2]);
+  if (own) S.db.me.joined ? claim(own) : Store.carryOn(...own).then(() => entered());
+  else if (m[1] === 'join') joining(m[2]);
+  else S.db.me.joined ? meeting(m[2]) : adding(m[2]);
   return true;
 };
 async function meeting(code) {
@@ -796,7 +827,7 @@ async function adding(code) { // someone's code, opened on a phone that isn't on
   J = { add: code };
   full(`${logo}<h1>Start a tab with ${esc(r.name)}</h1><p class="lead">See who owes what, from both sides.</p><label class="field"><span>Pick a name</span><input id="field" maxlength="40" autocomplete="off" autocapitalize="words" enterkeyhint="go" placeholder="What friends call you"></label><button class="big" data-do="add-go">Start the tab</button>${already()}`);
 }
-const already = () => `<button class="link again" data-do="copy" data-text="${esc(location.href)}" data-say="Copied. Open TIKIT and paste it into New tab">Already have TIKIT? Copy this, then paste it there</button>`;
+const already = () => '<button class="soft" data-do="log-in">I have an account</button>';
 const menu = (title, rows) => sheet({ label: title, cls: 'small', html: `${top(title)}<div class="scroll menu">${rows.filter(Boolean).map(([i, text, a, data = {}, sub]) => `<button class="row plain" data-do="${a}" ${Object.entries(data).map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ')}>${icon(i)}<span class="txt"><b>${esc(text)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</span></button>`).join('')}</div>` });
 const ask = (title, label, value, button, a, data = {}, note = '') => {
   const s = sheet({ label: title, cls: 'small', html: `${top(title)}<div class="scroll"><label class="field"><span>${label}</span><input id="field" maxlength="40" autocomplete="off" autocapitalize="words" enterkeyhint="done" value="${esc(value)}"></label>${note}<button class="big" data-do="${a}" ${Object.entries(data).map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ')}>${button}</button></div>` });
@@ -828,10 +859,12 @@ function meHtml() {
     <h3>Your categories</h3><div class="chips wrap">${S.db.cats.map(n => `<button class="chip" data-do="cat-del" data-id="${esc(n)}" aria-label="Remove ${esc(n)}">${icon('close')}<span>${esc(n)}</span></button>`).join('')}<button class="chip" data-do="new-cat">${icon('plus')}<span>New</span></button></div>
     <h3>Move your tabs</h3><button class="row plain" data-do="copy-out">${icon('copy')}<span class="txt"><b>Copy all my tabs</b><span>To paste into another copy of TIKIT</span></span></button>
     <div class="adder"><input id="paste" autocomplete="off" placeholder="Paste copied tabs here" aria-label="Paste copied tabs here"><button class="pill" data-do="copy-in">Bring in</button></div>
+    ${SHARED ? `<h3>Your account</h3><button class="row plain" data-do="log-in-else">${icon('phone')}<span class="txt"><b>Log in elsewhere</b><span>${installed() ? 'On another phone, or in Safari' : 'On another phone, or your Home Screen'}</span></span></button>
+    <button class="row plain" data-do="log-out">${icon('exit')}<span class="txt"><b>Log out</b><span>You\u2019re @${esc(me.handle)} here</span></span></button>` : ''}
     ${PREVIEW ? '<p class="hint">This is the try-out, so everything stays on this phone. Usernames, invites, bumping and notifications switch on once TIKIT is online.</p>' : ''}</div>`;
 }
 
-// ---------- first open, and invite links ----------
+// ---------- first open, and logging in ----------
 function full(html, name = '') {
   closeAll();
   stage.innerHTML = `<div class="screen gate" data-gate="${name}">${html}</div>`;
@@ -840,60 +873,188 @@ function full(html, name = '') {
 }
 const logo = '<div class="logo"><div class="tee" data-tilt="7"><div class="beam hasl hasr"><i></i><i></i></div></div><i class="post"></i></div>';
 const gated = name => cur?.classList.contains('gate') && cur.dataset.gate === name;
-function welcome() {
+const face = a => `<i class="dot" style="--h:${hue(a.id)}">${esc(initials(a.name || '?'))}</i>`;
+function welcome(fresh) {
+  const were = Store.away.filter(a => !a.off);
+  if (were.length && !fresh) return full(`${logo}<h1>Log in</h1><p class="lead">Tap your name to get back in.</p>
+    <div class="who">${were.map(a => `<div><button class="duty-bar" data-do="back-in" data-id="${a.id}">${face(a)}<span><b>${esc(a.name)}</b><span>@${esc(a.handle)}</span></span>${icon('next')}</button><button class="fix" data-do="take-off" data-id="${a.id}" aria-label="Take ${esc(a.name)} off this phone">${icon('close')}</button></div>`).join('')}</div>
+    <button class="big" data-do="log-in">Use another account</button><button class="link again" data-do="new-account">Create a new account</button>`);
   const suggest = handleFrom(S.db.me.name);
   full(`${logo}<h1>TIKIT</h1><p class="lead">Keep a tab with every friend.</p>
     <label class="field"><span>Your name</span><input id="field" data-in="newname" maxlength="40" autocomplete="off" autocapitalize="words" enterkeyhint="next" placeholder="What friends call you" value="${esc(S.db.me.name)}"></label>
     <label class="field"><span id="newsay">Username, so friends can invite you</span><span class="at"><em>@</em><input id="newhandle" data-in="newhandle" maxlength="20" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" value="${suggest}"></span></label>
-    <button class="big" data-do="start">Create account</button><button class="link again" data-do="have-one">Already have an account?</button>`);
+    <button class="big" data-do="start">Create account</button>${were.length ? '<button class="link again" data-do="accounts">Back</button>' : '<button class="soft" data-do="log-in">Log in</button>'}`);
 }
 // "José B" suggests @joseb.
 const handleFrom = n => { const h = n.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '').slice(0, 14); return h && h.length < 3 ? h + 'tik' : h; };
+const logInHtml = link => `${top('Log in')}<div class="scroll">${link ? `<h3>TIKIT on your Home Screen?</h3><p class="hint">Copy this link, open TIKIT from there, and paste it into New tab.</p><button class="soft" data-do="copy" data-text="${esc(location.href)}" data-say="Copied. Open TIKIT and paste it into New tab">${icon('copy')}Copy the link</button><h3>Or log in here</h3>` : ''}<p class="hint">Open TIKIT where you\u2019re already logged in${installed() ? ', like in Safari' : BROWSER ? ', like on your Home Screen' : ''}. Tap ${icon('person')}, then <b>Log in elsewhere</b>, and it shows you a code.</p>
+    <h3 id="codesay">Type the code here</h3>
+    <div class="adder"><input id="codebox" class="codebox" maxlength="12" autocomplete="one-time-code" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="ABCD 2345" aria-label="Your code"><button class="pill" data-do="log-in-go">Log in</button></div>
+    <h3 id="lostsay">Can\u2019t get in anywhere?</h3>
+    <p class="hint">Paste the link to a tab you\u2019re on. The friend on it can let you back in.</p>
+    <div class="adder"><input id="lostbox" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="Paste the link" aria-label="The link to your tab"><button class="pill" data-do="lost-go">Open</button></div></div>`;
+const elseHtml = code => `${top('Log in elsewhere')}<div class="scroll"><p class="hint">Open TIKIT there, tap <b>Log in</b>, and type this code. It\u2019s at ${esc((location.host + location.pathname).replace(/\/$/, ''))}</p>
+    <p class="passcode" aria-label="Your code">${code === null ? '<small>This needs signal</small>' : code ? spaced(code) : '&nbsp;'}</p><p class="hint mid-text">It works once, in the next 15 minutes.</p>
+    <button class="big" data-do="copy" data-text="${code || ''}" ${code ? '' : 'disabled'}>${icon('copy')}Copy the code</button>
+    <h3>In case you lose this phone</h3><p class="hint">Your private link logs you in on any phone, any time. Save it in your Notes, and don\u2019t send it to anyone.</p>
+    <button class="soft" data-do="copy" data-text="${esc(site() + '#' + myLink())}" data-say="Copied. Now save it in your Notes">${icon('copy')}Copy my private link</button></div>`;
+const spaced = c => c.slice(0, 4) + ' ' + c.slice(4);
 
-// ---------- the Home Screen ----------
+// ---------- where TIKIT is open ----------
 const UA = navigator.userAgent;
 const installed = () => !!navigator.standalone || matchMedia('(display-mode: standalone)').matches;
-const BROWSER = /Android/.test(UA) ? 'android' : !/iPhone|iPad|iPod/.test(UA) && !(/Macintosh/.test(UA) && navigator.maxTouchPoints > 1) ? ''
-  : /CriOS|FxiOS|EdgiOS|OPT\/|OPiOS|DuckDuckGo|Vivaldi/.test(UA) ? 'other'
-  : /Safari\//.test(UA) && !/Instagram|FBA[NV]|Snapchat|musical_ly|Bytedance|Line\/|GSA\/|LinkedIn|Pinterest|Twitter/.test(UA) ? 'safari' : 'inside';
+// Browsers inside other apps. The first few are known to forget you as soon as you close them.
+const APP = ([[/FBAN\/Mess|MessengerLite|FB_IAB\/(MESSENGER|Orca)/i, 'Messenger'], [/FBAN|FBAV|FB_IAB/, 'Facebook'], [/Instagram/, 'Instagram'], [/Snapchat/, 'Snapchat'], [/musical_ly|Bytedance|TikTok/i, 'TikTok'],
+  [/GSA\//, 'Google'], [/LinkedIn/, 'LinkedIn'], [/Pinterest/, 'Pinterest'], [/Twitter/, 'X'], [/\bLine\//, 'LINE']].find(([r]) => r.test(UA)) || [])[1] || '';
+const FORGETS = ['Messenger', 'Facebook', 'Instagram', 'Snapchat', 'TikTok'].includes(APP);
+const ANDROID = /Android/.test(UA), OUT = ANDROID ? 'your browser' : 'Safari';
+const BROWSER = !ANDROID && !/iPhone|iPad|iPod/.test(UA) && !(/Macintosh/.test(UA) && navigator.maxTouchPoints > 1) ? ''
+  : APP || ANDROID && /; wv\)/.test(UA) ? 'inside' : ANDROID ? 'android'
+  : /CriOS|FxiOS|EdgiOS|OPT\/|OPiOS|DuckDuckGo|Vivaldi/.test(UA) ? 'other' : /Safari\//.test(UA) ? 'safari' : 'inside';
+const wayOut = hash => ANDROID ? `intent://${location.host}${location.pathname}${hash}#Intent;scheme=https;end` : 'x-safari-' + site() + hash;
+const outHtml = hash => `<a class="big" href="${esc(wayOut(hash))}">Open in ${OUT}</a><p class="hint">Nothing happened? Tap ${icon('more')} in the corner, then <b>Open in ${ANDROID ? 'browser' : 'browser</b> or <b>Open in Safari'}</b>.</p>`;
+function inside() { // nothing would be remembered here, so don't let anyone make an account or use up their invite
+  full(`${logo}<h1>Open this in ${OUT}</h1><p class="lead">${APP ? `You\u2019re in the browser inside ${APP}. ${FORGETS ? 'It forgets you as soon as you close it.' : 'It might not remember you.'}` : 'This page is open inside another app, which might not remember you.'}</p>${outHtml(location.hash)}
+    <button class="soft" data-do="copy" data-text="${esc(location.href)}" data-say="Copied. Now paste it into ${OUT}">${icon('copy')}Copy the link</button>${FORGETS ? '' : '<button class="link again" data-do="stay">Carry on here anyway</button>'}`);
+}
+
+// ---------- the Home Screen ----------
+// An iPhone's icon opens the address the page was loaded at, and shares nothing with Safari. So the page gets loaded at
+// your own link first, which logs the icon in as you. Some versions use the address showing now, so it stays there too.
+const BORN = location.hash.slice(1);
+const myLink = () => { const { id, key, name } = S.db.me; return `me-${id}.${key}.${encodeURIComponent(name)}`; };
+function ownLink(r) { // [id, key, name]
+  const m = r.match(/^me-([0-9a-f-]{36})\.([\w-]{20,})(?:\.(.*))?$/);
+  if (!m) return null;
+  let name = '';
+  try { name = decodeURIComponent(m[3] || ''); } catch { } // a link that got cut short
+  return [m[1], m[2], name];
+}
+const isMine = own => !!own && own[0] === S.db.me.id && S.db.me.joined;
+const bornMine = () => { const own = ownLink(BORN); return isMine(own) && own[1] === S.db.me.key; };
+const jot = { // a note to this page from itself, for after it reloads
+  put(v) { try { sessionStorage.setItem('then', JSON.stringify(v)); return true; } catch { return false; } },
+  take() { try { const v = JSON.parse(sessionStorage.getItem('then')); sessionStorage.removeItem('then'); return v; } catch { return null; } }
+};
+async function reloadAt(hash, then) {
+  if (then) jot.put(then);
+  await Store.saveNow();
+  history.replaceState(history.state, '', '#' + hash);
+  location.reload();
+}
 const steps = () => {
-  const b = t => `<b>${t}</b>`, add = `Scroll down and tap ${b('Add to Home Screen')}.`, keep = `Leave ${b('Open as Web App')} on, and tap ${b('Add')}.`, open = 'Open TIKIT from your Home Screen. You\u2019ll already be signed in.';
-  const list = BROWSER === 'android' ? ['Tap the three dots beside the address bar.', `Tap ${b('Add to Home screen')}, then ${b('Install')}.`, open]
-    : BROWSER === 'inside' ? [`This page is open inside another app. Tap ${icon('more')} or the compass, and open it in ${b('Safari')}.`, 'Follow the steps you see there. You\u2019ll still be signed in.']
+  const b = t => `<b>${t}</b>`, add = `Scroll down and tap ${b('Add to Home Screen')}.`, keep = `Leave ${b('Open as Web App')} on, and tap ${b('Add')}.`, open = 'Open TIKIT from your Home Screen. You\u2019ll already be logged in.';
+  const list = ANDROID ? ['Tap the three dots beside the address bar.', `Tap ${b('Add to Home screen')}, then ${b('Install')}.`, open]
     : [BROWSER === 'other' ? `Tap ${icon('share')} ${b('Share')}. It\u2019s by the address bar, or in the menu.` : `Tap ${icon('more')} beside the address bar, then ${icon('share')} ${b('Share')}. If you can already see ${icon('share')}, just tap that.`, add, keep, open];
   return `<ol class="steps">${list.map(x => `<li>${x}</li>`).join('')}</ol>`;
 };
-// The page's own address is what the icon opens, so while this is showing it carries who you are.
-function homeStep(next = 'home') {
-  if (installed() || !BROWSER) return begin(next);
+const springs = '<div class="springs"><i></i><p><img src="icon-180.png" alt=""><span>TIKIT</span></p><i></i></div>';
+const notNow = to => `<button class="link again" data-do="skip-home" data-to="${esc(to)}">Not now</button>`;
+async function homeStep(next = 'home') {
+  if (installed() || !BROWSER) return arrive(next);
+  if (BROWSER !== 'inside' && !bornMine()) return reloadAt(myLink(), { step: true, to: next });
+  await freshen();
   const { me } = S.db;
-  history.replaceState(history.state, '', '#me-' + me.id + '.' + me.key + '.' + encodeURIComponent(me.name));
-  full(`<div class="springs"><i></i><p><img src="icon-180.png" alt=""><span>TIKIT</span></p><i></i></div><h1>Put TIKIT on your Home Screen</h1><p class="lead">It opens like an app, keeps you signed in, and can tell you when a tab changes.</p>
-    ${steps()}<p class="hint">This page signs in as you, so don\u2019t send it to anyone.</p><button class="link again" data-do="skip-home" data-to="${esc(next)}">Not now</button>`, me.homed ? '' : 'home');
+  if (BROWSER === 'inside') {
+    history.replaceState(history.state, '', '#' + myLink());
+    return full(`${springs}<h1>Open TIKIT in ${OUT}</h1><p class="lead">${APP ? `${APP}\u2019s own browser` : 'The app you\u2019re in'} can forget you when you close it. ${OUT === 'Safari' ? OUT : 'Your browser'} won\u2019t, and you\u2019ll already be logged in.</p>${outHtml(location.hash)}${notNow(next)}`);
+  }
+  history.replaceState(history.state, '', '#' + myLink());
+  full(`${springs}<h1>Put TIKIT on your Home Screen</h1><p class="lead">It opens like an app, keeps you logged in, and can tell you when a tab changes.</p>
+    ${steps()}<p class="hint">Don\u2019t send this page to anyone. It logs in as you.<span id="incase"></span></p>${notNow(next)}`, me.homed ? '' : 'home');
+  if (!ANDROID) inCase();
+}
+async function inCase() { // a code to fall back on, in case the icon opens logged out
+  const page = cur;
+  for (;;) {
+    const code = await Store.getCode().catch(() => null);
+    if (cur !== page) return;
+    if (code) $('#incase').innerHTML = ` If the new icon asks you to log in, your code is <b>${spaced(code)}</b>.`;
+    await new Promise(r => setTimeout(r, code ? 6e5 : 15e3));
+    if (cur !== page) return;
+  }
 }
 function homeDone(next) { // the copy on the Home Screen has been opened
   history.replaceState(history.state, '', '#home');
-  full(`<div class="springs"><i></i><p><img src="icon-180.png" alt=""><span>TIKIT</span></p><i></i></div><h1>You\u2019re all set</h1><p class="lead">TIKIT is on your Home Screen. Open it from there from now on.</p><button class="big" data-do="skip-home" data-to="${esc(next)}">Carry on here</button>`);
+  full(`${springs}<h1>You\u2019re all set</h1><p class="lead">TIKIT is on your Home Screen. Open it from there from now on.</p><button class="big" data-do="skip-home" data-to="${esc(next)}">Carry on here</button>`);
 }
-function bellStep() { // the first time it's opened from the Home Screen, which is the first time an iPhone allows this
-  if (!Store.canNotify() || Notification.permission !== 'default') return begin('home');
-  full(`<div class="bell">${icon('bell')}</div><h1>Turn on notifications?</h1><p class="lead">TIKIT can tell you when someone adds a tik, disputes one, or pays you back.</p><button class="big" data-do="bell-on">Turn on notifications</button><button class="link again" data-do="skip-home" data-to="home">Not now</button>`);
+function bellStep(next = 'home') { // the first time it's opened from the Home Screen, which is the first time an iPhone allows this
+  if (!Store.canNotify() || Notification.permission !== 'default') return arrive(next);
+  full(`<div class="bell">${icon('bell')}</div><h1>Turn on notifications?</h1><p class="lead">TIKIT can tell you when someone adds a tik, disputes one, or pays you back.</p><button class="big" data-do="bell-on" data-to="${esc(next)}">Turn on notifications</button>${notNow(next)}`);
 }
+// Straight after logging in, here or from another account. Starting the page again leaves nothing behind from before.
+const entered = (to = 'home') => installed() || !BROWSER ? reloadAt(to) : homeStep(to);
+const startOver = () => reloadAt('home');
+
+// ---------- invite links ----------
 let J = null;
-async function joining(code) {
+const linkIn = to => to.match(/^(join|add)-(.+)$/);
+function arrive(to) { // "to" can be a screen or somebody's link
+  const m = linkIn(to);
+  if (!m) return begin(to);
+  if (m[1] === 'join') return joining(m[2]);
+  begin('home');
+  return meeting(m[2]);
+}
+// An icon made from someone's link opens that link every time, so remember which ones have been dealt with.
+const dealt = code => S.db.flags.links?.includes(code) || Object.values(S.db.tabs).some(t => !t.gone && t.code === code);
+function dealtWith(code) { S.db.flags.links = [...new Set([...S.db.flags.links || [], code])].slice(-20); Store.save(); }
+const noSignal = what => full(`${logo}<h1>No signal</h1><p class="lead">${what} needs the internet to open.</p><button class="big" data-do="reload">Try again</button>${S.db.me.joined ? '<button class="link again" data-do="to-home">Open TIKIT</button>' : ''}`);
+// only: a friend who could let them into this tab, but not vouch for the rest of the account. icon: it's the icon's own address, not a link they just opened.
+async function joining(code, { only, icon } = {}) {
+  const { me, tabs, flags } = S.db, have = me.joined && Object.values(tabs).find(t => !t.gone && t.code === code);
+  if (have) { history.replaceState(history.state, '', '#home'); return begin('tab-' + have.id); }
+  if (flags.knock?.code === code) return void atDoor(); // already asked, and waiting to hear
   full(`${logo}<p class="lead">Opening your invite</p>`);
-  try { J = { ...await Store.peek(code), code, pick: null }; } catch { return full(`${logo}<h1>No signal</h1><p class="lead">Your invite needs the internet to open.</p><button class="big" data-do="reload">Try again</button>`); }
-  if (J.here) { history.replaceState(history.state, '', '#home'); S.db.me.joined = true; await Store.sync(); return begin('tab-' + J.tab); }
-  if (!J.ok || (J.kind === 'pair' && !J.free.length)) return full(`${logo}<h1>This link has been used</h1><p class="lead">${J.host ? `Ask ${esc(J.host)} to open your tab\u2019s menu and tap \u201c\u2026 has a new phone\u201d, then try this link again.` : 'Ask your friend for a new one.'}</p><button class="big" data-do="to-home">Open TIKIT</button>`);
+  try { J = { taken: [], ...await Store.peek(code), code, only, pick: null }; } catch { return icon ? begin('home') : noSignal('Your invite'); }
+  if (J.here) { history.replaceState(history.state, '', '#home'); await Store.sync(); return begin('tab-' + J.tab); }
+  if (icon && !J.ok) { dealtWith(code); return begin('home'); } // that tab is long gone
+  if (!J.ok || (J.kind === 'pair' && !J.free.length)) return usedHtml();
   J.pick = J.kind === 'pair' ? J.free[0].id : null;
   joinHtml();
 }
 function joinHtml() {
   const pair = J.kind === 'pair', known = S.db.me.joined;
-  full(`${logo}<h1>${pair ? `Your tab with ${esc(J.host)}` : esc(J.name)}</h1><p class="lead">${pair ? 'See who owes what, and add your side.' : `${esc(J.host)} started this group tab.`}</p>
+  full(`${logo}<h1>${pair ? `Your tab with ${esc(J.host)}` : esc(J.name)}</h1><p class="lead">${J.only ? `${esc(J.only)} let you into this one. You have other tabs that ${esc(first(J.only))} isn\u2019t on, so those are still in your old account. A code or your private link opens it.` : pair ? 'See who owes what, and add your side.' : `${esc(J.host)} started this group tab.`}</p>
     ${pair ? '' : `<h3>Which one are you?</h3><div class="chips wrap" role="radiogroup">${J.free.map(p => `<button class="chip" role="radio" aria-checked="${J.pick === p.id}" data-do="i-am" data-id="${p.id}"><span>${esc(p.name)}</span></button>`).join('')}<button class="chip" role="radio" aria-checked="${J.pick === 'new'}" data-do="i-am" data-id="new"><span>Someone else</span></button></div>`}
     ${known ? '' : `<label class="field"><span>Pick a name</span><input id="field" maxlength="40" autocomplete="off" autocapitalize="words" enterkeyhint="go" value="${esc(J.typed ?? (pair ? J.free[0].name : J.free.find(p => p.id === J.pick)?.name || ''))}"></label>`}
-    <button class="big" data-do="join" ${J.pick ? '' : 'disabled'}>${pair ? 'Open the tab' : 'Join the group'}</button>${known ? '' : already()}`);
+    <button class="big" data-do="join" ${J.pick ? '' : 'disabled'}>${pair ? 'Open the tab' : 'Join the group'}</button>${known ? '' : already()}${!pair && J.taken.length ? '<button class="link again" data-do="was-in">I\u2019m already in this group</button>' : ''}`);
+}
+// A link that's done its job. Usually it's the same person again, somewhere that doesn't know them.
+function usedHtml(id) {
+  const { me } = S.db, pair = J.kind === 'pair', who = J.taken.find(p => p.id === id) || J.taken[0], rest = J.taken.filter(p => p !== who);
+  const out = `<button class="link again" data-do="not-mine">${me.joined ? 'No, open TIKIT' : 'No, I\u2019m someone else'}</button>`;
+  if (!who) return full(`${logo}<h1>This link has been used</h1><p class="lead">${J.host ? `If it was you, log in. If it wasn\u2019t, ask ${esc(J.host)} for one of your own.` : 'Ask your friend for a new one.'}</p>${me.joined ? '' : '<button class="big" data-do="log-in">Log in</button>'}<button class="${me.joined ? 'big' : 'soft'}" data-do="not-mine">Open TIKIT</button>`);
+  if (!pair && !id) return full(`${logo}<h1>Which one are you?</h1><p class="lead">These people are already in ${esc(J.name)}.</p><div class="chips wrap picks">${J.taken.map(p => `<button class="chip" data-do="was-in" data-id="${p.id}"><span>${esc(p.name)}</span></button>`).join('')}</div><button class="link again" data-do="reload">I\u2019m not one of them</button>`);
+  const asks = pair && rest.length && who === J.taken.at(-1) ? rest[0].name : J.host;
+  full(`${logo}<h1>Are you ${esc(who.name)}?</h1><p class="lead">${esc(who.name)} has already used this link${pair ? '' : ` to join ${esc(J.name)}`}. If that was you, ${esc(asks)} can let you back in.${me.joined ? ` You\u2019re @${esc(me.handle)} here, so this switches you to ${esc(who.name)}.` : ''}</p>
+    <button class="big" data-do="knock" data-id="${who.id}">Yes, that\u2019s me</button><button class="soft" data-do="log-in" data-code="1">I have a code</button>${pair && rest.length ? `<button class="link again" data-do="was-in" data-id="${rest[0].id}">I\u2019m ${esc(rest[0].name)}</button>` : ''}${out}`);
+}
+async function atDoor() { // waits for a friend to say yes
+  const { code, name } = S.db.flags.knock;
+  let host = '', page = null;
+  const draw = () => {
+    full(`${logo}<h1>${host ? `Waiting for ${esc(host)}` : 'Asking'}</h1><p class="lead">${host ? `${esc(host)} needs to open TIKIT and let you in. This opens as soon as that happens, so you can leave it here.` : 'One moment'}</p>
+      ${host ? `<button class="big" data-do="nudge" data-id="${esc(host)}" data-name="${esc(name)}">${icon('share')}Tell ${esc(first(host))}</button><button class="link again" data-do="stop-knock">Stop waiting</button>` : ''}`, 'door');
+    page = cur;
+  };
+  draw();
+  for (let i = 0; cur === page; i++) {
+    let r = null;
+    if (document.visibilityState === 'visible') try { r = await Store.atDoor(); } catch (e) { if (!i) return noSignal('Your invite'); }
+    if (cur !== page) return;
+    if (r?.in) return entered('join-' + code);
+    if (r?.no) return full(`${logo}<h1>You weren\u2019t let in</h1><p class="lead">Either ${esc(r.host)} said no, or you asked again from somewhere else.</p><button class="big" data-do="reload">Ask again</button><button class="link again" data-do="to-home">Open TIKIT</button>`);
+    if (r && (r.open || !r.ok)) return joining(code, { only: r.open && host });
+    if (r && r.host !== host) { host = r.host; draw(); }
+    await new Promise(f => setTimeout(f, i < 60 ? 3000 : 10000));
+  }
+}
+function claim(own) { // someone's own link, opened in a browser
+  const { me } = S.db, name = own[2];
+  J = { me: own };
+  full(me.joined ? `${logo}<h1>Switch to ${esc(name || 'another account')}?</h1><p class="lead">You\u2019re ${esc(me.name)}, @${esc(me.handle)}, here at the moment. This phone remembers both.</p><button class="big" data-do="its-me">Switch</button><button class="link again" data-do="to-home">Stay as ${esc(me.name)}</button>`
+    : `${logo}<h1>Is this you${name ? ', ' + esc(name) : ''}?</h1><p class="lead">This link logs this phone in as ${esc(name || 'whoever it belongs to')}.</p><button class="big" data-do="its-me">Yes, log me in</button><button class="link again" data-do="to-home">No, I\u2019m someone else</button>`);
 }
 
 // ---------- what every button does ----------
@@ -981,6 +1142,13 @@ const DO = {
 
   edit: d => edit(d.id),
   delete(d) { shut(); act({ t: 'delete', id: d.id }); toast('Deleted', () => act({ t: 'restore', id: d.id })); },
+  restore(d) { act({ t: 'restore', id: d.id }); toast(S.db.entries[d.id].dispute ? 'It\u2019s back, and still disputed' : 'It counts again'); },
+  bin() { // from the end of the tab, or from its menu
+    if (open.length) closeAll();
+    bin = bin === where() ? null : where();
+    refresh();
+    if (bin) $('.bin', cur)?.scrollIntoView({ block: 'start', behavior: calm.matches ? 'auto' : 'smooth' });
+  },
   dispute(d) {
     const e = S.db.entries[d.id], t = S.db.tabs[e.tab], mine = e.by === S.db.me.id, who = mine ? 'you two' : nameOf(e.by);
     sheet({ label: 'Dispute', cls: 'small', html: `${top('Dispute it?', 'Cancel')}<div class="scroll"><div class="alarm">${WARN}<p><b>${esc(cap(titleOf(e)))}, ${C.money(e.cents)}</b><span>It stops counting until ${mine ? 'you two sort it out' : `it\u2019s sorted out, and ${esc(who)} gets told`}.</span></p></div><label class="field"><span>What\u2019s wrong with it?</span><input id="field" maxlength="200" autocomplete="off" enterkeyhint="done" placeholder="Leave empty if it\u2019s obvious"></label><button class="big warnbig" data-do="dispute-go" data-id="${d.id}">Dispute it</button></div>` });
@@ -1102,15 +1270,15 @@ const DO = {
   },
   'friend-menu'(d) {
     const f = friend(d.id), p = Store.personFor(f.key), me = S.db.me.id, tabs = f.tabs.map(t => S.db.tabs[t]);
-    const mine = tabs.some(t => t.by === me), started = Object.values(S.db.tabs).some(t => !t.gone && !t.example && t.by === me && t.members.some(m => keyOf(m) === f.key));
+    const mine = tabs.some(t => t.by === me);
     menu(f.name, [invited(f.id) && ['close', 'Take back the invite', 'no', { id: f.id }], tabs.length && !p.uid && !invited(f.id) && ['invite', `Invite ${f.name} to this tab`, 'invite', { id: f.key }], p.by === me && !p.uid && ['pen', 'Rename', 'rename', { id: p.id }],
-      p.uid && started && ['swap', `${f.name} has a new phone`, 'unlink', { id: f.id }, 'Lets the invite link work for them again'],
+      SHARED && tabs.length && p.uid && ['phone', `${f.name} can\u2019t get in`, 'lost', { id: f.key }, 'On a new phone, or logged out'], binRow(f.tabs),
       tabs.length && (mine ? ['bin', 'Remove this tab', 'drop', { id: f.key, name: f.name }] : ['close', 'Leave this tab', 'drop', { id: f.key, name: f.name }])]);
   },
   'trip-menu'(d) {
     const t = S.db.tabs[d.id];
-    if (t.example) return menu(t.name, [['bin', 'Remove the example', 'drop-example']]);
-    menu(t.name, [['share', 'Invite to this group', 'invite', { id: t.id }], ['invite', 'Add someone', 'trip-more', { id: t.id }], ['pen', 'Rename', 'rename', { id: t.id }],
+    if (t.example) return menu(t.name, [binRow([t.id]), ['bin', 'Remove the example', 'drop-example']]);
+    menu(t.name, [['share', 'Invite to this group', 'invite', { id: t.id }], ['invite', 'Add someone', 'trip-more', { id: t.id }], ['pen', 'Rename', 'rename', { id: t.id }], binRow([t.id]),
       t.by === S.db.me.id ? ['bin', 'Remove this group tab', 'drop', { id: t.id, name: t.name }] : ['close', 'Leave this group', 'drop', { id: t.id, name: t.name }]]);
   },
   invite(d) { if (open.length) shut(); invite(d.id, d.uid); },
@@ -1147,14 +1315,24 @@ const DO = {
   async copy(d) { try { await navigator.clipboard.writeText(d.text); toast(d.say || 'Copied'); } catch { toast('Press and hold the link to copy it'); } },
   rename(d) { shut(); const t = S.db.tabs[d.id]; ask('Rename', 'Name', t ? t.name : nameOf(d.id), 'Save', 'rename-go', { id: d.id }); },
   'rename-go'(d) { const name = field(); if (!name) return; shut(); act(S.db.tabs[d.id] ? { t: 'rename', id: d.id, name } : { t: 'person', id: d.id, name }); },
-  unlink(d) {
-    const as = Store.uuid();
-    closeAll();
-    act({ t: 'unlink', person: d.id, as });
-    history.replaceState(history.state, '', '#friend-' + as); trail[trail.length - 1] = where(); refresh();
-    const has = Object.values(S.db.tabs).filter(t => !t.gone && t.members.includes(as)), t = has.find(t => t.kind === 'pair') || has[0];
-    if (t) invite(t.id); // the next thing to do is always to send them the link
+  lost(d) { // a friend who can't get in opens the link again, and that asks you
+    const f = friend(d.id), one = first(f.name), link = joinLink(S.db.tabs[f.tabs[0]]);
+    shut();
+    sheet({ label: `${one} can\u2019t get in`, cls: 'small', html: `${top(`${one} can\u2019t get in`)}<div class="scroll"><p class="hint">Send ${esc(one)} the link to this tab. When they open it and tap <b>Yes, that\u2019s me</b>, TIKIT asks you here, and you let them in.</p>
+      ${navigator.share ? `<button class="big" data-do="share" data-link="${esc(link)}" data-text="Open this to get back into our tab on TIKIT.">${icon('share')}Send the link</button>` : ''}<button class="soft" data-do="copy" data-text="${esc(link)}">${icon('copy')}Copy the link</button></div>` });
   },
+  door(d) {
+    const k = (S.db.knocks || []).find(x => x.id === d.id), t = k && S.db.tabs[k.tab], one = k && first(k.name);
+    if (k) sheet({ label: 'Let them in', cls: 'small', html: `${top('')}<div class="scroll meet"><i class="dot huge" style="--h:${hue(k.uid)}">${esc(initials(k.name))}</i><h2>Let ${esc(one)} back in?</h2><p class="hint">Someone opened the link to ${t?.kind === 'trip' ? esc(t.name) : 'your tab'} and says they\u2019re ${esc(one)}, on a new phone or logged out. Only say yes if you know it\u2019s really ${esc(one)}.</p><button class="big" data-do="let-in" data-id="${k.id}">Yes, it\u2019s ${esc(one)}</button><button class="soft" data-do="keep-out" data-id="${k.id}">No, keep them out</button></div>` });
+  },
+  'let-in'(d) { const k = S.db.knocks.find(x => x.id === d.id); closeAll(); if (k) { act({ t: 'let-in', id: d.id }); toast(`${k.name} can get in now`); } },
+  'keep-out'(d) { closeAll(); act({ t: 'keep-out', id: d.id }); toast('They stay out'); },
+  'was-it-you'() {
+    const l = S.db.lets?.[0];
+    if (l) sheet({ label: 'Was that you?', cls: 'small', html: `${top('')}<div class="scroll meet"><div class="bell">${icon('phone')}</div><h2>Was that you?</h2><p class="hint">${esc(l.by)} said it was you logging in on another phone or browser, ${lower(C.ago(l.at))}.</p><button class="big" data-do="was-me">Yes, that was me</button><button class="soft" data-do="not-me">No, log them out</button></div>` });
+  },
+  'was-me'() { closeAll(); act({ t: 'was-me' }); },
+  'not-me'() { closeAll(); act({ t: 'not-me' }); toast('They\u2019re logged out'); if (S.db.flags.bell) setTimeout(() => Store.notify(true).catch(() => { }), 3000); },
   drop(d) {
     const ops = ending(d.id), out = ops.every(o => o.t === 'leave'), group = S.db.tabs[d.id], who = group ? 'Everyone else keeps it' : `${esc(first(d.name))} keeps their side of it`;
     shut();
@@ -1194,29 +1372,60 @@ const DO = {
   async 'copy-out'() { try { await navigator.clipboard.writeText(Store.copyOut()); toast('Copied. Paste it into Settings on the other copy'); } catch { toast('Copying isn\u2019t allowed here'); } },
   'copy-in'() { try { const n = Store.copyIn($('#paste').value.trim()); shut(); toast(n === 1 ? 'Brought in 1 tik' : `Brought in ${n} tiks`); } catch { toast('That isn\u2019t a copy of TIKIT tabs'); } },
   'home-screen'() { const to = where(); closeAll(); homeStep(to); },
-  'skip-home'(d) { history.replaceState(history.state, '', '#home'); begin(d.to || 'home'); },
-  async 'bell-on'() {
-    const gate = cur?.classList.contains('gate');
+  'skip-home'(d) { history.replaceState(history.state, '', '#home'); arrive(d.to || 'home'); },
+  async 'bell-on'(d) {
+    const gate = cur?.classList.contains('gate'), to = d.to || 'home';
     try {
       const on = S.db.flags.bell = !!await Store.notify(true);
       Store.save();
-      if (gate) begin('home'); else refresh();
+      if (gate) arrive(to); else refresh();
       toast(on ? 'Notifications are on' : 'To turn them on, open your iPhone\u2019s Settings, then Notifications');
-    } catch { if (gate) begin('home'); toast('That didn\u2019t work. Try again from Settings in TIKIT'); }
+    } catch { if (gate) arrive(to); toast('That didn\u2019t work. Try again from Settings in TIKIT'); }
   },
-  'have-one'() {
-    sheet({ label: 'Already have an account', cls: 'small', html: `${top('Already have one?')}<div class="scroll">${installed()
-      ? '<p class="hint">If you made it in Safari, go back there and open TIKIT. In its Settings, tap <b>Put TIKIT on your Home Screen</b>. The new icon opens signed in, and you can delete this one.</p>'
-      : '<p class="hint">Your account lives on the phone you made it on. If TIKIT is on your Home Screen, open it from there.</p>'}
-      <h3>Got a new phone?</h3><p class="hint">Ask a friend who started a tab with you to open its menu and tap \u201c\u2026 has a new phone\u201d. They\u2019ll send you a link that gives you the tab back.</p></div>` });
+  async 'its-me'(d, b) { b.disabled = true; await Store.carryOn(...J.me); entered(); },
+  'log-in'(d) { sheet({ label: 'Log in', cls: 'small', html: logInHtml(!d.code && linkIn(where()) && !installed()) }); },
+  async 'log-in-go'(d, b) {
+    const box = $('#codebox'), code = box.value.replace(/[^0-9a-z]/gi, ''), say = t => { if ($('#codesay')) $('#codesay').textContent = t; };
+    if (code.length !== 8) { say('Codes have 8 letters and numbers'); return box.focus(); }
+    b.disabled = true;
+    try {
+      if (await Store.logIn(code)) return entered(J?.code ? 'join-' + J.code : 'home');
+      say('That code didn\u2019t work. Get a new one and try again');
+    } catch (e) { say(e.offline ? 'No signal. Try again in a moment' : e.message); }
+    b.disabled = false;
   },
-  'its-me'() { Store.carryOn(...J.me); history.replaceState(history.state, '', '#home'); Store.sync().then(() => homeStep('home')); },
+  'lost-go'() { if (!opened($('#lostbox').value.trim())) { $('#lostsay').textContent = 'That isn\u2019t a TIKIT link'; $('#lostbox').focus(); } },
+  async 'log-in-else'() {
+    const s = sheet({ label: 'Log in elsewhere', cls: 'small', html: elseHtml('') }), code = await Store.getCode().catch(() => null);
+    if (open.includes(s)) s.set(elseHtml(code));
+  },
+  'log-out'() {
+    const { me, out } = S.db, n = S.live ? 0 : out.length;
+    sheet({ label: 'Log out', cls: 'small', html: `${top('Log out?', 'Cancel')}<div class="scroll"><p class="hint">This phone remembers @${esc(me.handle)}, so you can get back in with one tap. Your tabs stay as they are, and notifications stop here.</p>${n ? `<p class="hint">${n === 1 ? 'One change is' : n + ' changes are'} still waiting for signal. ${n === 1 ? 'It' : 'They'}\u2019ll be sent once you log back in here.</p>` : ''}<button class="big" data-do="log-out-go">Log out</button></div>` });
+  },
+  async 'log-out-go'(d, b) { b.disabled = true; await Store.logOut(); startOver(); },
+  async 'back-in'(d, b) { b.disabled = true; if (await Store.backIn(d.id)) entered(); else { await Store.takeOff(d.id); welcome(); toast('Log in with a code this time'); } },
+  'take-off'(d) {
+    const a = Store.away.find(x => x.id === d.id);
+    sheet({ label: 'Take it off this phone', cls: 'small', html: `${top('Take it off this phone?', 'Cancel')}<div class="scroll"><p class="hint">To get back into @${esc(a.handle)} you\u2019d need your private link, a code from somewhere you\u2019re still logged in, or a friend to let you in.</p><button class="big danger" data-do="take-off-go" data-id="${d.id}">Take it off</button></div>` });
+  },
+  async 'take-off-go'(d) { await Store.takeOff(d.id); welcome(); },
+  'new-account': () => welcome(true), accounts: () => welcome(),
+  stay() { S.db.flags.stay = true; reloadAt(where()); },
+  'was-in'(d) { usedHtml(d.id); },
+  async knock(d, b) { b.disabled = true; await Store.knock(J.code, d.id, J.taken.find(p => p.id === d.id).name); atDoor(); },
+  'stop-knock'() { delete S.db.flags.knock; startOver(); },
+  'not-mine'() { if (installed() && J?.code) dealtWith(J.code); startOver(); },
+  async nudge(d) {
+    const text = `Can you let me back into TIKIT? Open it and tap \u201c${d.name} can\u2019t get into\u2026\u201d`;
+    try { if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); toast(`Copied. Send it to ${d.id}`); } } catch { }
+  },
 
   async 'add-go'(d, b) {
     const name = field();
     if (!name) return $('#field').focus();
     b.disabled = true;
-    try { const r = await Store.meet(J.add, true, name); if (!r.ok) return adding(J.add); homeStep('tab-' + r.tab); } catch (e) { b.disabled = false; toast(e.said ? e.message : 'No signal. Try again in a moment'); }
+    try { const r = await Store.meet(J.add, true, name); if (!r.ok) return adding(J.add); dealtWith(J.add); homeStep('tab-' + r.tab); } catch (e) { b.disabled = false; toast(e.said ? e.message : 'No signal. Try again in a moment'); }
   },
   async start(d, b) {
     const name = field(), h = $('#newhandle').value, say = t => { if ($('#newsay')) $('#newsay').textContent = t; };
@@ -1226,7 +1435,7 @@ const DO = {
     try {
       const r = await Store.start(name, h);
       if (r.ok) return homeStep('home');
-      say(`@${h} is taken, but this one\u2019s free`);
+      say(`@${h} is taken. If that\u2019s you, log in instead. If not, this one\u2019s free`);
       $('#newhandle').value = r.free;
     } catch (e) { say(e.offline ? 'No signal. Try again in a moment' : e.said ? e.message : 'Couldn\u2019t reach the shared database. Check config.js, and that setup.sql has been run.'); }
     b.disabled = false;
@@ -1244,7 +1453,7 @@ const DO = {
       begin('tab-' + r.tab);
     } catch (e) { b.disabled = false; toast(e.said ? e.message : 'No signal. Try again in a moment'); }
   },
-  'to-home'() { history.replaceState(history.state, '', '#home'); location.reload(); }
+  'to-home': startOver
 };
 
 // Taking a tab away: gone for everyone if you started it, only for you if you didn't.
@@ -1355,7 +1564,8 @@ function begin(to) {
   trail = where() === 'home' ? ['home'] : ['home', where()];
   paint();
 }
-Store.onChange(() => {
+Store.onChange(why => {
+  if (why === 'out') { welcome(); return toast('You\u2019ve been logged out here'); }
   if (S.bad) { toast(S.bad); S.bad = null; }
   if (gated('home') && S.db.me.homed) return homeDone($('[data-do=skip-home]', cur).dataset.to);
   if (!cur || cur.classList.contains('gate')) return;
@@ -1367,7 +1577,7 @@ Store.onChange(() => {
 // A newer TIKIT has arrived in the background. Switch to it when nothing is half done.
 let newer = false, looked = Date.now();
 async function renew() {
-  const mid = open.length || D || !cur || cur.classList.contains('gate') || document.activeElement?.matches('input');
+  const mid = open.length || D || !cur || gated('home') || document.activeElement?.matches('input') || $$('input', cur).some(i => i.value !== i.defaultValue);
   let last = 0;
   try { last = Number(sessionStorage.getItem('renewed')); } catch { }
   if (!newer || mid || Date.now() - last < 60000) return;
@@ -1386,32 +1596,60 @@ if (!PREVIEW) {
     if (Date.now() - looked > 12e5) { looked = Date.now(); navigator.serviceWorker?.controller?.postMessage('update'); }
   });
 }
-async function launch(kept) {
-  const fresh = await Store.boot(kept?.db);
-  const r = where(), own = r.match(/^me-([0-9a-f-]{36})\.([\w-]{20,})\.(.*)$/), claim = own && !S.db.me.joined;
-  if (own) { // someone's own link. From the Home Screen it carries on as the same person, and anywhere else it asks first
-    own.splice(0, 1);
-    try { own[2] = decodeURIComponent(own[2]); } catch { own[2] = ''; } // a link that got cut short
-    if (claim && installed()) Store.carryOn(...own);
-    history.replaceState(history.state, '', '#home');
+async function firstScreen() {
+  const own = ownLink(where()), { flags } = S.db, out = () => SHARED && !S.db.me.joined, clean = to => history.replaceState(history.state, '', '#' + to);
+  const closed = () => BROWSER === 'inside' && !installed() && out() && !flags.stay; // a browser that would forget them
+  if (own && installed()) { // the icon's own address: it logs in the first time, and after that it's only the way in
+    if (out() && !Store.away.some(a => a.id === own[0])) await Store.carryOn(...own);
+    clean('home');
+  } else if (own && isMine(own)) {
+    const then = jot.take();
+    if (!then) await freshen();
+    if (!then || then.step) return !then && S.db.me.homed ? homeDone('home') : homeStep(then?.to);
+    clean(then.to);
+  } else if (own && !closed()) { clean('home'); return claim(own); }
+  if (!SHARED) return begin();
+  if (await freshen() && installed()) { const to = where(); clean('home'); return bellStep(to); }
+  let link = linkIn(where());
+  if (link && installed() && dealt(link[2])) { clean('home'); link = null; }
+  if (closed()) return inside();
+  if (out()) return !link ? welcome() : link[1] === 'join' ? joining(link[2]) : adding(link[2]);
+  // Someone might make an icon from Safari's own menu, without being shown how. It should open logged in too.
+  if (!installed() && ['safari', 'other'].includes(BROWSER) && !S.db.me.homed && !bornMine() && navigator.onLine && jot.put({ to: where() })) return reloadAt(myLink());
+  if (link && installed()) {
+    if (link[1] === 'join') return joining(link[2], { icon: true });
+    dealtWith(link[2]);
   }
+  return link ? arrive(where()) : begin();
+}
+async function freshen() { // just logged in here, so everything has to arrive first
+  const { me, flags } = S.db;
+  if (!me.joined || !flags.fresh) return false;
+  full(`${logo}<p class="lead">Opening your tabs</p>`);
+  await Store.sync();
+  delete flags.fresh;
+  Store.save();
+  return true;
+}
+async function launch(kept) {
+  const slow = [setTimeout(() => full(`${logo}<p class="lead">Opening TIKIT</p>`), 1500),
+    setTimeout(() => full(`${logo}<h1>Still opening</h1><p class="lead">This phone is taking a while to open what\u2019s saved. Nothing is lost.</p><button class="big" data-do="reload">Try again</button>`), 9000)];
+  const fresh = await Store.boot(kept?.db);
+  slow.forEach(clearTimeout);
   if (fresh && window.TIKIT?.seed) Store.seed(window.TIKIT.seed);
-  if (claim && installed()) bellStep();
-  else if (claim) { J = { me: own }; full(`${logo}<h1>Is this you${own[2] ? ', ' + esc(own[2]) : ''}?</h1><p class="lead">This link signs this phone in as ${esc(own[2] || 'whoever it belongs to')}.</p><button class="big" data-do="its-me">Yes, sign me in</button><button class="link again" data-do="to-home">No, I\u2019m someone else</button>`); }
-  else if (r.startsWith('join-') && SHARED) await joining(r.slice(5));
-  else if (r.startsWith('add-') && SHARED && !S.db.me.joined) await adding(r.slice(4));
-  else if (SHARED && !S.db.me.joined) welcome();
-  else if (r.startsWith('add-') && SHARED) { begin('home'); await meeting(r.slice(4)); }
-  else begin();
+  await firstScreen();
   if (kept?.draft) { // a half-written entry survives an update to the page
     const { step, who, ...d } = kept.draft;
     pad({ ...d, who: who && new Set(who) });
     if (step === 'split' || step === 'items') { D.step = step; redraw(); }
   }
   Store.startSync();
-  if (SHARED && installed() && S.db.me.joined && !S.db.me.homed) act({ t: 'homed' });
   if ('serviceWorker' in navigator && !PREVIEW)
     navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(reg => setTimeout(() => reg.active?.postMessage('reader'), 4000)).catch(() => { });
+  if (!installed() || !SHARED || !S.db.me.joined) return;
+  if (!S.db.me.homed) act({ t: 'homed' });
+  Store.ring().catch(() => { });
+  navigator.storage?.persist?.().catch(() => { });
 }
 const hot = window.claude?.hot;
 hot?.snapshot?.(() => ({ db: S.db, draft: D && { ...D, sheet: undefined, who: D.who && [...D.who] } }));

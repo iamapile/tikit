@@ -15,50 +15,120 @@ export const uuid = () => crypto.randomUUID ? crypto.randomUUID()
 const secret = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(24)))).replace(/\+/g, '-').replace(/\//g, '_');
 
 // ---------- saving on the phone ----------
+const ram = new Map(), wait = ms => new Promise(r => setTimeout(r, ms));
 let box = null;
-const ram = new Map();
-const opened = new Promise(done => {
+const openBox = () => new Promise(done => { // true once it's open, false if this browser won't save anything
   try {
     const r = indexedDB.open('tikit', 1);
     r.onupgradeneeded = () => r.result.createObjectStore('kv');
-    r.onsuccess = () => { box = r.result; done(); };
-    r.onerror = r.onblocked = () => done();
-    setTimeout(done, 2500);
-  } catch { done(); }
+    r.onsuccess = () => { box = r.result; done(true); };
+    r.onerror = () => done(false);
+  } catch { done(false); }
 });
-function kv(mode, run) {
-  return opened.then(() => new Promise(done => {
-    if (!box) return done(undefined);
-    try {
-      const q = run(box.transaction('kv', mode).objectStore('kv'));
-      q.onsuccess = () => done(q.result);
-      q.onerror = () => done(undefined);
-    } catch { done(undefined); }
-  }));
+const opened = openBox(); // a phone that's slow to open it is never taken for a new phone, however long it takes
+const use = (mode, run) => new Promise((done, fail) => {
+  const t = box.transaction('kv', mode), q = run(t.objectStore('kv'));
+  // Something counts as saved once it's really written, because the page may be about to reload.
+  if (mode === 'readwrite') t.oncomplete = () => done(q.result); else q.onsuccess = () => done(q.result);
+  t.onerror = t.onabort = () => fail(t.error);
+});
+async function kv(mode, run) {
+  if (!await opened) return;
+  try { return await use(mode, run); } catch { } // iPhones can drop the connection while an app is asleep, so open it again
+  try { if (await Promise.race([openBox(), wait(4000)])) return await use(mode, run); } catch { }
 }
 export const load = async k => (await kv('readonly', s => s.get(k))) ?? ram.get(k);
 export const keep = (k, v) => { ram.set(k, v); return kv('readwrite', s => s.put(v, k)); };
+const drop = k => { ram.delete(k); return kv('readwrite', s => s.delete(k)); };
+const read = async (k, none) => { try { return JSON.parse(await load(k) || 'null') ?? none; } catch { return none; } };
+
+// Who's logged in here, kept a second time in case the browser loses everything else.
+const SPARE = 'tikit-me';
+const spare = () => { try { return JSON.parse(localStorage.getItem(SPARE)); } catch { return null; } };
+function keepSpare({ id, key, name, handle, joined }) {
+  try { joined ? localStorage.setItem(SPARE, JSON.stringify({ id, key, name, handle })) : localStorage.removeItem(SPARE); } catch { }
+}
 
 let saving = 0;
+export function saveNow() {
+  clearTimeout(saving);
+  if (!S.db) return;
+  keepSpare(S.db.me);
+  return keep('db', JSON.stringify(S.db));
+}
 export function save() {
   clearTimeout(saving);
-  saving = setTimeout(() => keep('db', JSON.stringify(S.db)), 60);
+  saving = setTimeout(saveNow, 60);
 }
-export const saveNow = () => S.db && keep('db', JSON.stringify(S.db));
 addEventListener('pagehide', saveNow);
 
 const blank = () => ({
   v: 1, me: { id: uuid(), key: secret(), person: uuid(), name: '', bank: '', joined: false },
-  people: {}, tabs: {}, entries: {}, cats: [], banks: {}, asks: [], asked: [], out: [], photos: [], cursor: 0, flags: {}
+  people: {}, tabs: {}, entries: {}, cats: [], banks: {}, asks: [], asked: [], knocks: [], lets: [], out: [], photos: [], cursor: 0, flags: {}
 });
-export async function boot(saved) {
-  try { S.db = saved || JSON.parse(await load('db') || 'null'); } catch { }
-  const fresh = !S.db;
-  if (fresh) S.db = blank();
-  const { me, people } = S.db;
+function become(db) { // what's on this phone from now on
+  const { me, people } = S.db = db;
   if (!people[me.person]) people[me.person] = { id: me.person, name: me.name || 'You', uid: me.id, by: me.id };
-  save();
-  return fresh;
+  return saveNow();
+}
+export async function boot(saved) {
+  const db = saved || await read('db'), me = !db && spare();
+  away = await read('away', []);
+  if (me?.key) return void await arrive(me); // the rest got lost, but the shared copy has it all
+  become(db || blank());
+  return !db;
+}
+
+// ---------- accounts on this phone ----------
+// Nobody has a password to get back in with, so logging out puts an account away instead of wiping it, and one tap opens it.
+export let away = []; // { id, name, handle }, or { id, off } for one that was taken off this phone for good
+const keepAway = list => { away = list; return keep('away', JSON.stringify(list)); };
+const still = async () => { for (let i = 0; busy && i < 80; i++) await wait(100); }; // lets a sync that's under way finish first
+async function putAway() {
+  const { id, name, handle, joined } = S.db.me;
+  if (!joined) return;
+  await keep('was-' + id, JSON.stringify(S.db));
+  await keepAway([{ id, name, handle }, ...away.filter(a => a.id !== id)]);
+}
+export async function logOut() {
+  await still();
+  await hush();
+  await putAway();
+  await become(blank());
+}
+export async function backIn(id) {
+  const db = await read('was-' + id);
+  if (!db) return false;
+  await still();
+  await putAway();
+  db.flags.fresh = true;
+  await become(db);
+  await keepAway(away.filter(a => a.id !== id));
+  await drop('was-' + id);
+  return true;
+}
+export async function takeOff(id) {
+  await keepAway(away.map(a => a.id === id ? { id, off: true } : a));
+  await drop('was-' + id);
+}
+// The same person, somewhere new: with their own link, a code, or a friend who says it's them.
+export async function carryOn(id, key, name, handle) {
+  await still();
+  if (S.db.me.joined && S.db.me.id === id) return; // that's who's here already
+  await putAway();
+  await arrive({ id, key, name, handle });
+}
+async function arrive({ id, key, name, handle }) {
+  const db = blank(), was = await read('was-' + id);
+  if (was) { // they've been here before, so pick up what only this phone knew
+    for (const k of ['cats', 'banks', 'hues', 'out', 'photos']) if (was[k]) db[k] = was[k];
+    db.me.person = was.me.person;
+  }
+  Object.assign(db.me, { id, key, name: name || '', handle, joined: true, via: true });
+  db.flags.fresh = true;
+  await become(db);
+  await keepAway(away.filter(a => a.id !== id));
+  await drop('was-' + id);
 }
 
 // ---------- who's who ----------
@@ -132,6 +202,8 @@ function local(op) {
     case 'leave': if (tabs[op.id]) forget(tabs[op.id]); break;
     case 'ask': S.db.asked = [...new Set([...S.db.asked || [], op.person])]; break;
     case 'yes': S.db.asks = S.db.asks.filter(a => a.person !== op.person); break;
+    case 'let-in': case 'keep-out': S.db.knocks = (S.db.knocks || []).filter(k => k.id !== op.id); break;
+    case 'was-me': case 'not-me': S.db.lets = []; break;
     case 'no': S.db.asks = (S.db.asks || []).filter(a => a.person !== op.person); S.db.asked = (S.db.asked || []).filter(p => p !== op.person); break;
     case 'scan': if (e) e.scanBy = op.who; break;
     case 'link': if (people[op.person]) { people[op.person].name = nameOf(op.uid); people[op.person].uid = op.uid; S.db.asked = (S.db.asked || []).filter(p => p !== op.person); } break;
@@ -169,7 +241,11 @@ export async function sync() {
   try {
     const sent = db.out.slice(0, 80), since = db.cursor;
     let r = await rpc('tikit_sync', { p_key: db.me.key, p_since: since, p_ops: sent });
-    if (!r.who) { db.me.joined = false; save(); emit('out'); return; }
+    if (!r.who) { // this login has been switched off
+      if (db.me.via) become(blank()); else { db.me.joined = false; save(); }
+      emit('out');
+      return;
+    }
     db.out.splice(0, sent.length);
     let all = !since;
     if (r.bad.length) {
@@ -189,9 +265,9 @@ export async function sync() {
     db.me.card = r.card;
     const settled = r.homed && !db.me.homed;
     db.me.homed = r.homed;
-    const askedFor = JSON.stringify([db.asks, db.asked]) !== JSON.stringify([r.asks, r.asked]);
-    db.asks = r.asks;
-    db.asked = r.asked;
+    const said = () => JSON.stringify([db.asks, db.asked, db.knocks, db.lets]), before = said();
+    for (const k of ['asks', 'asked', 'knocks', 'lets']) db[k] = r[k] || [];
+    const askedFor = said() !== before;
     db.out.forEach(local);
     const was = S.live;
     S.live = ok = true;
@@ -244,11 +320,23 @@ export async function start(name, handle) { // a new account
   }
   return r;
 }
-// The same person, opening TIKIT somewhere new with their own link.
-export function carryOn(id, key, name) {
-  Object.assign(S.db.me, { id, key, name, joined: true });
-  Object.assign(S.db, { people: {}, tabs: {}, entries: {}, cursor: 0, out: [] });
-  save();
+// ---------- getting back in ----------
+export const getCode = () => rpc('tikit_code', { p_key: S.db.me.key }); // to type in somewhere else
+export async function logIn(code) {
+  const key = secret(), r = await rpc('tikit_signin', { p_key: key, p_code: code });
+  if (r.ok) await carryOn(r.id, key, r.name, r.handle);
+  return r.ok;
+}
+// "That's me, let me in", on a link that's been used. A friend on that tab gets asked, and this hears the answer.
+export function knock(code, person, name) {
+  S.db.flags.knock = { code, person, name, key: secret() };
+  return saveNow();
+}
+export async function atDoor() {
+  const { code, person, key } = S.db.flags.knock, r = await rpc('tikit_knock', { p_key: key, p_code: code, p_person: person });
+  if (r.in || r.no || r.open || !r.ok) { delete S.db.flags.knock; await saveNow(); } // that's an answer
+  if (r.in) await carryOn(r.id, key, r.name, r.handle);
+  return r;
 }
 // ---------- adding people ----------
 export const find = handle => rpc('tikit_find', { p_key: S.db.me.key, p_handle: handle });
@@ -332,16 +420,26 @@ export async function getPhoto(id) {
 
 // ---------- notifications ----------
 export const canNotify = () => SHARED && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const bell = async () => (await navigator.serviceWorker.ready).pushManager;
+async function hush() { // nothing more gets sent here, even if there's no signal to say so
+  if (!canNotify()) return;
+  const have = await Promise.race([bell().then(b => b.getSubscription()), wait(1500)]).catch(() => null);
+  if (!have) return;
+  await Promise.race([rpc('tikit_phone', { p_key: S.db.me.key, p_sub: have.toJSON(), p_on: false }).catch(() => { }), wait(4000)]);
+  await have.unsubscribe().catch(() => { });
+}
+export async function ring() { // a phone that said yes to notifications gets them for whoever's logged in now
+  if (!canNotify() || Notification.permission !== 'granted') return;
+  const { flags } = S.db;
+  if (flags.bell === undefined || flags.bell && !await (await bell()).getSubscription()) { flags.bell = !!await notify(true); save(); }
+}
 export async function notify(on) {
   if (on && await Notification.requestPermission() !== 'granted') return false; // first, because iPhones only ask straight after a tap
-  const reg = await navigator.serviceWorker.ready, have = await reg.pushManager.getSubscription();
-  if (!on) {
-    if (have) { await rpc('tikit_phone', { p_key: S.db.me.key, p_sub: have.toJSON(), p_on: false }); await have.unsubscribe(); }
-    return false;
-  }
+  if (!on) { await hush(); return false; }
+  const push = await bell(), have = await push.getSubscription();
   const { key } = await (await fetch(CFG.url.replace(/\/+$/, '') + '/functions/v1/push?key', { headers: { apikey: CFG.key } })).json();
   const raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-  const sub = have || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
+  const sub = have || await push.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
   return rpc('tikit_phone', { p_key: S.db.me.key, p_sub: { ...sub.toJSON(), site: location.href.split('#')[0] }, p_tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
 }
 
