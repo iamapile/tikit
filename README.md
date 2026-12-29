@@ -14,13 +14,36 @@ What you owe goes on the left of the T, what your friend owes goes on the right,
 
 **4. Open it.** Open your app in Safari and make your account. TIKIT then walks you through putting it on your Home Screen. Send the same address to friends, and they can each make their own account.
 
-**5. Turn on notifications (optional).** In Supabase open Edge Functions, choose "Deploy a new function", then "Via Editor". Name it `push`, replace the sample with everything from [`database/push.ts`](database/push.ts), and deploy. Then turn off JWT verification in that function's settings. Each person switches notifications on in TIKIT's Settings, from the Home Screen version.
+**5. Make yourself the admin.** In Supabase's SQL Editor, run this with your own username in it. It lets you help friends who get locked out.
+
+```sql
+update tikit.users set admin = true where handle = 'your_username';
+```
+
+**6. Turn on notifications (optional).** In Supabase open Edge Functions, choose "Deploy a new function", then "Via Editor". Name it `push`, replace the sample with everything from [`database/push.ts`](database/push.ts), and deploy. Then turn off JWT verification in that function's settings. Each person switches notifications on in TIKIT's Settings, from the Home Screen version.
+
+## Getting in, and back in
+
+There are no passwords. A phone stays logged in, and the Home Screen icon opens logged in too.
+
+**On a new phone, or logged out:**
+
+1. Tap "I have an account" and type your username. A number shows on your screen.
+2. Open TIKIT anywhere you're still logged in, or ask the admin to open it. It says you're logging in.
+3. Tap the same number there. Your account opens, with everything on it.
+
+Whoever taps the number should ask you which one you see, so nobody gets in by pretending to be you. If someone else let you in, anywhere you're still logged in asks whether that was you, and can log the other one out.
+
+- **Don't know your username?** A friend can see it in the three dots on your tab. Or open the link to a tab you're on and tap your name.
+- **Your private link** logs you in on any phone, any time. Copy it from Log in elsewhere in Settings and keep it in your Notes. It logs in as you, so don't send it to anyone.
+- **Logging out.** Settings has Log out. The phone remembers the account, so one tap gets you back in, or you can use another one.
+- **If you're the admin,** nobody else can let you in, so save your private link. If you ever lose every way in, run `select tikit.code_for('your_username');` in Supabase's SQL Editor. It gives you a code to type under "I have a code or a private link", and it works once, for 15 minutes.
 
 ## Good to know
 
-- **Accounts.** Anyone who has your app's address can make one. It takes a name and a username, and it starts empty. There's no password: a phone stays logged in, and the Home Screen icon opens logged in too.
-- **Logging out and in.** Settings has Log out. The phone remembers the account, so one tap gets you back in, or you can use another one. To log in on another phone, or in Safari as well as on your Home Screen, tap Log in elsewhere in Settings and type the code it shows you over there. A code works once, for 15 minutes. The same place has a private link that always works, to keep in your Notes in case you lose your phone.
-- **Can't get in?** Open the link to a tab you're on and tap "Yes, that's me". The friend on that tab gets asked, and once they say yes you have your account back. If you also have tabs that friend can't see, their word only opens the ones they started. Anywhere you're still logged in asks whether that was you, and can log the other one out.
+- **Walkthrough and help.** The first time someone opens their account, TIKIT offers a quick look around. The ? at the top brings it back any time, along with short steps for everything.
+- **Accounts.** Anyone who has your app's address can make one. It takes a name and a username, and it starts empty. If the username's taken, TIKIT asks whether that's you before it makes another.
+- **What an admin can do.** Settings has Accounts, which lists everyone. An admin can let people back in, delete accounts with no tabs on them, and take someone off the public leaderboard. They can see usernames, how many tabs someone has, and when they last opened TIKIT. They can't see what's on tabs they aren't on, or anyone's bank number. When they let someone into an account, anywhere it's still logged in asks whether that was really them.
 - **Adding people.** Start a tab under any name you like and use it on your own for as long as you want. When you're ready, tap Invite on it.
   - If they have TIKIT, type their username. The tab reaches their phone when they accept.
   - If they don't, send them the link. It lets them make an account and opens the tab.
@@ -31,14 +54,15 @@ What you owe goes on the left of the T, what your friend owes goes on the right,
 - **Deleted tiks.** They're off the tab and don't count, but nothing disappears without a trace. A tab with deleted tiks has "Show deleted tiks" at the end and in its three dots. It shows who deleted what and when, and whoever added one can bring it back.
 - **Interest.** Either person on a tik can ask for interest on it, and it starts only when the other agrees on their own phone. It's added each week or month, on what's still owed. A dispute pauses it, changing the amount means agreeing again, and whoever is owed can stop it.
 - **Leaderboard.** Who tiks the least, who pays the fastest, who's the most generous. Paying back is timed from the oldest debt first, and covering something for the other person counts. Disputed tiks and interest don't count.
+- **The public leaderboard.** Everyone on TIKIT can see it. It shows usernames and places, with how many tiks and how fast people pay. Never amounts, or who a tab is with. Nobody's on it until they've been told, and anyone can come off it, there or in Settings. The ones for your own tabs and groups stay private.
 - **Bank numbers.** Yours is in Settings. Friends you share a tab with see it when they go to pay you, and it isn't stored on their phones. A flag stays on the first screen until you add it.
 - **Reminders.** They go to whoever owes: one after a week, one a day for the next week, then two a day (10 am and 6 pm). The week starts as soon as someone owes, and starts again after each payment.
-- **A friend with a new phone.** Open their tab, press the three dots, choose "can't get in", and send them the link again. TIKIT asks you when they open it.
+- **A friend with a new phone.** Open their tab, press the three dots and choose "can't get in". It shows what to do, and has the link to send them. If they have tabs you can't see, the admin has to let them in instead.
 - **Browsers inside other apps.** Facebook, Instagram and others open links in a browser of their own that can forget people when it's closed, so TIKIT asks to be opened in Safari instead.
 - **Receipts.** They're read on the phone itself, so it's free and works with no signal. Check the items before you save.
 - **Limits.** Because anyone can join, TIKIT takes at most 60 new accounts an hour, and stops taking photos and then new accounts before the free 500 MB is full. Friends with an invite link can still join when it's busy.
 - **Updates.** Phones pick up changes made here by themselves, usually the next time TIKIT is opened. If `database/setup.sql` changes, run it again in Supabase first. It's safe to run twice.
-- **Quiet weeks.** Supabase pauses a free project that nobody uses for a week. With step 5 done, the reminder clock normally keeps it awake. If it does pause, you can restore it from the Supabase dashboard for up to a year.
+- **Quiet weeks.** Supabase pauses a free project that nobody uses for a week. With step 6 done, the reminder clock normally keeps it awake. If it does pause, you can restore it from the Supabase dashboard for up to a year.
 
 ## What's in here
 
@@ -50,6 +74,7 @@ What you owe goes on the left of the T, what your friend owes goes on the right,
 | `store.js` | Saving on the phone, and sharing with friends |
 | `people.js` | Your code, the code scanner and bumping phones |
 | `scan.js` | The receipt reader |
+| `guide.js` | The walkthrough, and the steps in Help |
 | `vendor/` | Open-source parts: [Tesseract](https://github.com/naptha/tesseract.js) and [jsQR](https://github.com/cozmo/jsQR) (Apache 2.0), [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) (MIT) |
 | `sw.js` | Opening with no signal, keeping up to date, and showing notifications |
 | `database/` | The shared database and the notification sender |

@@ -1,10 +1,10 @@
 // store.js: what this phone knows. Every change is saved here first, then shared when there's signal.
-import { dayOf, accrue } from './core.js';
+import { dayOf, accrue, insights, settleInterest } from './core.js';
 
 const CFG = window.TIKIT || {};
 export const PREVIEW = !!CFG.preview;
 export const SHARED = !!(CFG.url && CFG.key);
-export const S = { db: null, live: true, bad: null };
+export const S = { db: null, live: true, bad: null, bell: null }; // bell: whether notifications really reach this phone, once that's known
 
 const subs = new Set();
 export const onChange = f => subs.add(f);
@@ -115,6 +115,7 @@ export async function takeOff(id) {
 export async function carryOn(id, key, name, handle) {
   await still();
   if (S.db.me.joined && S.db.me.id === id) return; // that's who's here already
+  await unknock();
   await putAway();
   await arrive({ id, key, name, handle });
 }
@@ -199,10 +200,11 @@ function local(op) {
       break;
     }
     case 'homed': me.homed = true; break;
+    case 'toured': me.toured = true; me.board ??= op.board; break;
+    case 'board': me.board = op.on; S.db.ranked = ''; break;
     case 'leave': if (tabs[op.id]) forget(tabs[op.id]); break;
     case 'ask': S.db.asked = [...new Set([...S.db.asked || [], op.person])]; break;
     case 'yes': S.db.asks = S.db.asks.filter(a => a.person !== op.person); break;
-    case 'let-in': case 'keep-out': S.db.knocks = (S.db.knocks || []).filter(k => k.id !== op.id); break;
     case 'was-me': case 'not-me': S.db.lets = []; break;
     case 'no': S.db.asks = (S.db.asks || []).filter(a => a.person !== op.person); S.db.asked = (S.db.asked || []).filter(p => p !== op.person); break;
     case 'scan': if (e) e.scanBy = op.who; break;
@@ -221,6 +223,7 @@ function local(op) {
 }
 
 // ---------- sharing ----------
+const curly = t => t?.replace(/'/g, '\u2019');
 async function rpc(name, args) {
   const headers = { apikey: CFG.key, 'Content-Type': 'application/json' };
   if (!CFG.key.startsWith('sb_')) headers.Authorization = 'Bearer ' + CFG.key;
@@ -229,7 +232,7 @@ async function rpc(name, args) {
   catch { throw Object.assign(new Error('That needs signal'), { offline: true }); }
   if (r.ok) return r.status === 204 ? null : r.json();
   const e = await r.json().catch(() => ({}));
-  throw Object.assign(new Error(e.message || 'Could not reach the shared database'), { said: e.code === 'P0001' }); // P0001: the database is telling the person something
+  throw Object.assign(new Error(curly(e.message) || 'Could not reach the shared database'), { said: e.code === 'P0001' }); // P0001: the database is telling the person something
 }
 let busy = false, again = false, quiet = false;
 export async function sync() {
@@ -241,8 +244,9 @@ export async function sync() {
   try {
     const sent = db.out.slice(0, 80), since = db.cursor;
     let r = await rpc('tikit_sync', { p_key: db.me.key, p_since: since, p_ops: sent });
-    if (!r.who) { // this login has been switched off
-      if (db.me.via) become(blank()); else { db.me.joined = false; save(); }
+    if (!r.who) { // this login has been switched off, or the account's been deleted. Tabs that only this phone still has are kept
+      if (db.me.via || !Object.values(db.tabs).some(t => !t.gone && !t.example)) become(blank()); else { db.me.joined = false; save(); }
+      keepAway([...away.filter(a => a.id !== db.me.id), { id: db.me.id, off: true }]); // so an icon made from its link stops trying it
       emit('out');
       return;
     }
@@ -250,7 +254,7 @@ export async function sync() {
     let all = !since;
     if (r.bad.length) {
       // The shared copy said no to something, so start again from what it has.
-      S.bad = r.bad[0].why;
+      S.bad = curly(r.bad[0].why);
       r = await rpc('tikit_sync', { p_key: db.me.key, p_since: 0 });
       all = true;
     }
@@ -263,8 +267,9 @@ export async function sync() {
     db.me.bank = r.bank;
     db.me.handle = r.handle;
     db.me.card = r.card;
-    const settled = r.homed && !db.me.homed;
-    db.me.homed = r.homed;
+    const about = () => JSON.stringify(['homed', 'toured', 'board', 'hidden', 'admin', 'keeper'].map(k => db.me[k] ?? null)), was0 = about();
+    for (const k of ['homed', 'toured', 'board', 'hidden', 'admin', 'keeper']) db.me[k] = r[k];
+    const settled = about() !== was0;
     const said = () => JSON.stringify([db.asks, db.asked, db.knocks, db.lets]), before = said();
     for (const k of ['asks', 'asked', 'knocks', 'lets']) db[k] = r[k] || [];
     const askedFor = said() !== before;
@@ -278,7 +283,20 @@ export async function sync() {
   } catch {
     if (S.live) { S.live = false; emit('offline'); }
   } finally { busy = false; }
+  if (ok) rank();
   if (ok && (again || db.out.length)) { again = false; sync(); }
+}
+// How you're doing, for the public leaderboard. It's counts and days, never amounts, and only from tabs that other people are on.
+function rank() {
+  const { me, tabs, people, entries } = S.db;
+  if (!me.board) return;
+  const shared = new Set(Object.values(tabs).filter(t => !t.gone && !t.example && t.members.some(m => people[m]?.uid && !isMe(m))).map(t => t.id));
+  const p = insights(settleInterest(Object.values(entries).filter(e => shared.has(e.tab))), keyOf, [me.id]).least.find(x => x.key === me.id);
+  const now = JSON.stringify({ tiks: p?.tiks || 0, gave: p?.gave || 0, wait: p?.paid ? Math.round(p.wait / p.paid) : null, disputes: p?.disputes || 0 });
+  if (now === S.db.ranked) return;
+  S.db.ranked = now;
+  S.db.out.push({ t: 'stats', ...JSON.parse(now) });
+  save();
 }
 function poke() { // tell the notification sender there's something new
   if (quiet) return;
@@ -327,27 +345,59 @@ export async function logIn(code) {
   if (r.ok) await carryOn(r.id, key, r.name, r.handle);
   return r.ok;
 }
-// "That's me, let me in", on a link that's been used. A friend on that tab gets asked, and this hears the answer.
-export function knock(code, person, name) {
-  S.db.flags.knock = { code, person, name, key: secret() };
+// "I'm @alex", or "that's me" on a link that's been used. It gets a number to show, and waits for someone who can vouch
+// for them to tap the same one.
+export function knock(who) { // { handle }, or { code, person } from a link
+  S.db.flags.knock = { ...who, key: secret(), at: Date.now() };
   return saveNow();
 }
+export async function unknock() { // changed their mind, or got in another way, so nobody needs to answer
+  const k = S.db.flags.knock;
+  if (!k) return;
+  delete S.db.flags.knock;
+  save();
+  await Promise.race([rpc('tikit_unknock', { p_key: k.key }).catch(() => { }), wait(2500)]);
+}
 export async function atDoor() {
-  const { code, person, key } = S.db.flags.knock, r = await rpc('tikit_knock', { p_key: key, p_code: code, p_person: person });
+  const k = S.db.flags.knock, { code, person, handle, key } = k;
+  const r = await rpc('tikit_knock', { p_key: key, p_handle: handle || '', ...(code ? { p_code: code, p_person: person } : {}) });
+  if (r.host) k.host = r.host; // who was asked, in case they can only open the one tab
   if (r.in || r.no || r.open || !r.ok) { delete S.db.flags.knock; await saveNow(); } // that's an answer
   if (r.in) await carryOn(r.id, key, r.name, r.handle);
-  return r;
+  return { host: k.host, ...r };
+}
+// A change that can't wait for its turn. Gives back what went wrong, if anything did.
+async function rightNow(op) {
+  const r = await rpc('tikit_sync', { p_key: S.db.me.key, p_since: S.db.cursor, p_ops: [op] });
+  return [r, curly(r.bad[0]?.why)];
+}
+// The answer to someone logging in: yes, with the number that's on their screen, or no.
+export async function answer(id, yes, num) {
+  const [, why] = await rightNow({ t: yes ? 'let-in' : 'keep-out', id, ...(num ? { num } : {}) });
+  S.db.knocks = S.db.knocks.filter(k => k.id !== id);
+  save();
+  emit('act');
+  sync();
+  return why;
+}
+
+// ---------- everyone ----------
+export const board = () => rpc('tikit_board', { p_key: S.db.me.key });
+export const everyone = () => rpc('tikit_people', { p_key: S.db.me.key }); // for admins
+export async function admin(op) {
+  const [, why] = await rightNow(op);
+  if (why) throw new Error(why);
 }
 // ---------- adding people ----------
 export const find = handle => rpc('tikit_find', { p_key: S.db.me.key, p_handle: handle });
 export async function setHandle(handle) {
-  const r = await rpc('tikit_sync', { p_key: S.db.me.key, p_since: S.db.cursor, p_ops: [{ t: 'handle', handle }] });
-  if (r.bad.length) throw new Error(r.bad[0].why);
+  const [r, why] = await rightNow({ t: 'handle', handle });
+  if (why) throw new Error(why);
   S.db.me.handle = r.handle;
   save();
 }
 export async function newCard() {
-  const r = await rpc('tikit_sync', { p_key: S.db.me.key, p_since: S.db.cursor, p_ops: [{ t: 'card' }] });
+  const [r] = await rightNow({ t: 'card' });
   S.db.me.card = r.card;
   save();
 }
@@ -429,9 +479,15 @@ async function hush() { // nothing more gets sent here, even if there's no signa
   await have.unsubscribe().catch(() => { });
 }
 export async function ring() { // a phone that said yes to notifications gets them for whoever's logged in now
-  if (!canNotify() || Notification.permission !== 'granted') return;
+  if (!canNotify() || Notification.permission === 'denied') return;
   const { flags } = S.db;
-  if (flags.bell === undefined || flags.bell && !await (await bell()).getSubscription()) { flags.bell = !!await notify(true); save(); }
+  let on = false;
+  try {
+    on = !!await (await bell()).getSubscription();
+    if (flags.bell !== false && Notification.permission === 'granted' && !(on && flags.bell)) on = !!await notify(true);
+  } catch { } // an iPhone can insist on a tap first, so the first screen offers one
+  if (on) { flags.bell = true; save(); }
+  if (S.bell !== on) { S.bell = on; emit('bell'); }
 }
 export async function notify(on) {
   if (on && await Notification.requestPermission() !== 'granted') return false; // first, because iPhones only ask straight after a tap

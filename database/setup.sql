@@ -941,7 +941,7 @@ begin
     from tikit.users u where u.handle = lower(p_handle));
 end $$;
 
--- Logging in: "I'm @robbie", or "that's me" on a link that's been used. The answer has a number to show. The phone calls this
+-- Logging in: "I'm @alex", or "that's me" on a link that's been used. The answer has a number to show. The phone calls this
 -- again every few seconds until someone who can vouch for them has tapped the same number. p_key is a new key, made for this.
 create or replace function public.tikit_knock(p_key text, p_code text default null, p_person uuid default null, p_handle text default null) returns jsonb
 language plpgsql security definer set search_path = '' as $$

@@ -266,8 +266,8 @@ export function settleInterest(entries) {
 // they square what they owe. Anything that brings a debt down counts as paying back, oldest debt first:
 // handing over money, or covering something for the other person.
 export function insights(entries, keyOf, keys) {
-  const who = new Map(keys.map(k => [k, { key: k, tiks: 0, owed: 0, covered: 0, paid: 0, wait: 0, disputes: 0 }]));
-  const at = k => who.get(k) || who.set(k, { key: k, tiks: 0, owed: 0, covered: 0, paid: 0, wait: 0, disputes: 0 }).get(k);
+  const who = new Map(keys.map(k => [k, { key: k, tiks: 0, owed: 0, gave: 0, covered: 0, paid: 0, wait: 0, disputes: 0 }]));
+  const at = k => who.get(k) || who.set(k, { key: k, tiks: 0, owed: 0, gave: 0, covered: 0, paid: 0, wait: 0, disputes: 0 }).get(k);
   const lines = new Map(), line = (a, b) => lines.get(a + '|' + b) || lines.set(a + '|' + b, []).get(a + '|' + b);
   const cats = {};
   let biggest = null;
@@ -311,7 +311,7 @@ export function insights(entries, keyOf, keys) {
       if (!biggest || e.cents > biggest.cents) biggest = e;
     }
     for (const d of debts) {
-      if (e.kind !== 'pay') { at(d.a).tiks++; at(d.a).owed += d.cents; at(d.b).covered += d.cents; }
+      if (e.kind !== 'pay') { at(d.a).tiks++; at(d.a).owed += d.cents; at(d.b).gave++; at(d.b).covered += d.cents; }
       const left = take(d.b, d.a, d.cents, (c, t) => { const p = at(d.b); p.paid += c; p.wait += c * (e.at - t); });
       if (left && e.kind !== 'pay') line(d.a, d.b).push({ cents: left, at: e.at });
     }

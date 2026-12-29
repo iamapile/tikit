@@ -1,5 +1,5 @@
 // sw.js: opens TIKIT straight away, with or without signal, keeps it up to date, and shows notifications.
-const SHELL = ['./', 'app.css', 'app.js', 'core.js', 'store.js', 'scan.js', 'people.js', 'icons.js', 'vendor/qrcode.js', 'config.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png'];
+const SHELL = ['./', 'app.css', 'app.js', 'core.js', 'store.js', 'scan.js', 'people.js', 'guide.js', 'icons.js', 'vendor/qrcode.js', 'config.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png'];
 // The receipt reader is about 7 MB, so it's fetched once the app is up, and kept apart so that updates don't fetch it again.
 const READER = ['vendor/tesseract.min.js', 'vendor/reader.js', 'vendor/worker.min.js', 'vendor/tesseract-core-simd-lstm.wasm.js', 'vendor/eng.txt', 'vendor/jsqr.js'], BIG = 'tikit-reader';
 
