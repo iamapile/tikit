@@ -77,7 +77,8 @@ export async function send(note, vapid) {
     headers: { Authorization: await sign(note.sub.endpoint, vapid), 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: '86400', Urgency: 'normal' },
     body: await seal(note.sub, message)
   });
-  if (r.status === 404 || r.status === 410) await rpc('tikit_drop_phone', { p_endpoint: note.sub.endpoint });
+  if (r.status === 404 || r.status === 410) await rpc('tikit_drop_phone', { p_endpoint: note.sub.endpoint }); // that phone has switched them off
+  else if (!r.ok) console.error('Turned away: ' + r.status + ' ' + (await r.text()).slice(0, 200)); // this shows up in the function's logs
   return r.ok;
 }
 
@@ -90,7 +91,9 @@ Deno.serve(async req => {
     if (new URL(req.url).searchParams.has('key')) return new Response(JSON.stringify({ key: vapid.pub }), { headers: CORS });
     const notes = await rpc('tikit_outbox');
     const sent = await Promise.allSettled(notes.map(n => send(n, vapid)));
-    return new Response(JSON.stringify({ sent: sent.filter(s => s.value).length }), { headers: CORS });
+    const went = sent.filter(s => s.value).length;
+    if (notes.length) console.log(`Sent ${went} of ${notes.length}`);
+    return new Response(JSON.stringify({ sent: went }), { headers: CORS });
   } catch (e) {
     console.error(e);
     return new Response(JSON.stringify({ error: 'Could not send' }), { status: 500, headers: CORS });

@@ -46,6 +46,7 @@ const asks = tab => live(tab).filter(e => { // tiks where interest is waiting fo
   const me = mineIn(S.db.tabs[e.tab]);
   return e.interest && !e.dispute && onTik(e, me) && e.interest.ok[me] === undefined;
 });
+const blocked = k => (S.db.blocked || []).some(b => b.uid === keyOf(k));
 const cats = () => [...C.CATS.map(c => c.id), ...S.db.cats.map(n => 'x:' + n)];
 
 // ---------- small pieces ----------
@@ -103,7 +104,7 @@ function home() {
   const owed = list.reduce((n, f) => n + Math.max(0, f.book.net), 0), owe = list.reduce((n, f) => n + Math.max(0, -f.book.net), 0), c = owed - owe;
   const row = f => {
     const r = f.book.rows[0], stop = f.book.rows.find(x => x.e.dispute);
-    const sub = stop ? `${titleOf(stop.e)}, disputed` : r ? `${r.e.kind === 'interest' ? 'Interest on ' + titleOf(r.e) : r.e.kind === 'pay' ? 'Paid back' : titleOf(r.e)}, ${lower(C.dayText(C.dayOf(r.e.kind === 'interest' ? r.e.at : new Date(r.e.day + 'T12:00').getTime())))}` : 'Nothing on the tab yet';
+    const sub = blocked(f.key) ? 'Blocked' : stop ? `${titleOf(stop.e)}, disputed` : r ? `${r.e.kind === 'interest' ? 'Interest on ' + titleOf(r.e) : r.e.kind === 'pay' ? 'Paid back' : titleOf(r.e)}, ${lower(C.dayText(C.dayOf(r.e.kind === 'interest' ? r.e.at : new Date(r.e.day + 'T12:00').getTime())))}` : 'Nothing on the tab yet';
     return `<button class="row" data-do="go" data-to="friend-${f.key}">${scale(tiltOf(f.book.mine, f.book.they).toFixed(1) * 2)}
       <span class="txt"><b>${esc(f.name)}</b><span>${esc(sub)}</span></span>${stop ? WARN : ''}
       <span class="amt ${tone(f.book.net)}">${f.book.net ? C.money(f.book.net, true) : 'Square'}</span></button>`;
@@ -113,7 +114,7 @@ function home() {
     <header class="bar">${MARK}<span class="tools"><button class="glass" data-do="help" aria-label="Help">${icon('help')}</button><button class="glass" data-do="go" data-to="board" aria-label="Leaderboard">${icon('podium')}</button><button class="glass" data-do="me" aria-label="Your settings${S.db.me.bank ? '' : ', bank number not added'}">${icon('person')}${S.db.me.bank ? '' : '<i class="pip"></i>'}</button></span></header>${status()}
     <section class="hero"><p class="lead">${!list.length ? 'No tabs yet' : c > 0 ? 'Overall, you\u2019re owed' : c < 0 ? 'Overall, you owe' : 'You\u2019re all square'}</p>${net(c)}</section>
     ${tee(owe, owed, 'You owe', 'You\u2019re owed')}<i class="post"></i>
-    ${doors()}${strange()}${wants()}${simpleBars()}${duties().map(e => `<button class="duty-bar" data-do="entry" data-id="${e.id}">${icon('camera')}<span><b>You\u2019re scanning the receipt</b><span>${esc(titleOf(e))}, ${esc(S.db.tabs[e.tab].name || nameOf(S.db.tabs[e.tab].members.find(m => !isMe(m))))}</span></span>${icon('next')}</button>`).join('')}${asks().map(askBar).join('')}${setUp()}${list.length && !S.db.me.bank ? `<button class="duty-bar flag" data-do="bank-edit" data-id="me">${icon('flag')}<span><b>You haven\u2019t added your bank number</b></span>${icon('next')}</button>` : ''}${news()}${chanceBar()}
+    ${doors()}${strange()}${wants()}${requestBars()}${simpleBars()}${duties().map(e => `<button class="duty-bar" data-do="entry" data-id="${e.id}">${icon('camera')}<span><b>You\u2019re scanning the receipt</b><span>${esc(titleOf(e))}, ${esc(S.db.tabs[e.tab].name || nameOf(S.db.tabs[e.tab].members.find(m => !isMe(m))))}</span></span>${icon('next')}</button>`).join('')}${asks().map(askBar).join('')}${setUp()}${list.length && !S.db.me.bank ? `<button class="duty-bar flag" data-do="bank-edit" data-id="me">${icon('flag')}<span><b>You haven\u2019t added your bank number</b></span>${icon('next')}</button>` : ''}${news()}${chanceBar()}
     <section class="list"><h2>One-on-one tabs</h2>${list.map(row).join('')}
       <button class="row plain" data-do="new-friend">${icon('plus')}<span class="txt"><b>Start a tab with someone</b></span></button>${SHARED && S.db.me.joined && !list.length && !trips.length ? `<button class="row plain quiet" data-do="log-in">${icon('person')}<span class="txt"><b>Not seeing your tabs?</b><span>They could be on another account</span></span></button>` : ''}</section>
     <section class="list"><h2>Group tabs</h2>${trips.map(ticket).join('')}
@@ -121,15 +122,15 @@ function home() {
       ${trips.length ? '' : `<button class="row plain quiet" data-do="example">${icon('ticket')}<span class="txt"><b>See an example</b></span></button>`}</section>
     <footer class="dock">${list.length || trips.length ? talkButton() : ''}<button class="big" data-do="add">${icon('plus')}Add</button></footer>` };
 }
-// Once, for anyone who was here before there was chat.
-const news = () => SHARED && S.db.me.joined && !S.db.flags.news ? `<button class="duty-bar" data-do="news">${icon('chat')}<span><b>New: chat, sums and simple settle</b><span>See what\u2019s changed</span></span>${icon('next')}</button>` : '';
+// Once, for anyone who was here before the latest things were.
+const news = () => SHARED && S.db.me.joined && !(S.db.flags.news >= Store.NEWS) ? `<button class="duty-bar" data-do="news">${icon('ask')}<span><b>New: request a tik</b><span>And get told about messages</span></span>${icon('next')}</button>` : '';
 const lower = s => s === 'Today' || s === 'Yesterday' ? s.toLowerCase() : s;
 function setUp() { // what a new person still has to do
   const { me } = S.db, bar = (pic, to, a, b) => `<button class="duty-bar" data-do="${to}">${icon(pic)}<span><b>${a}</b><span>${b}</span></span>${icon('next')}</button>`;
   if (!SHARED || !me.joined) return '';
   return (!installed() ? BROWSER === 'inside' ? bar('share', 'home-screen', 'Open TIKIT in ' + OUT, `${APP || 'This app'} can forget you when you close it`)
       : BROWSER && !me.homed ? bar('share', 'home-screen', 'Finish setting up', 'Put TIKIT on your Home Screen') : ''
-    : Store.canNotify() && Notification.permission !== 'denied' && S.db.flags.bell !== false && S.bell === false ? bar('bell', 'bell-on', 'Turn on notifications', 'So you know when a tab changes') : '')
+    : deaf() === 'off' && S.db.flags.bell !== false ? bar('bell', 'bell-on', 'Turn on notifications', 'For messages, requests and tiks') : '')
     + (me.handle && !friends().length && !tabsOf('trip').length ? bar('code', 'my-code', `You\u2019re @${esc(me.handle)}`, 'Tell friends, so they can invite you') : '');
 }
 function ticket(t) {
@@ -170,19 +171,19 @@ function friendView(k) {
   const top = Math.max(1, ...rows.filter(r => !r.paused && r.e.kind !== 'pay' && (r.e.kind !== 'swap' || passed(r.e))).map(r => Math.abs(r.cents + r.extra)));
   const joined = Store.personFor(f.key)?.uid, t0 = S.db.tabs[f.tabs[0]];
   const match = !joined && t0 && !invited(f.id) && known(t0).find(p => sameName(p.name, name));
-  const pay = book.rows.length || book.net;
+  const pay = book.rows.length || book.net, asked = requests(f.tabs).filter(q => !q.how), off = blocked(f.key);
   return {
     cls: 'friend', html: `
     ${bar(name, `<button class="glass" data-do="friend-menu" data-id="${f.key}" aria-label="More">${icon('more')}</button>`)}
-    ${doors(f.tabs)}${simpleBars(f.key)}${asks().filter(e => S.db.tabs[e.tab].kind === 'pair' ? f.tabs.includes(e.tab) : keyOf(e.interest.by) === f.key).map(askBar).join('')}
+    ${off ? `<div class="guest">${dot(f.id)}<p><b>You\u2019ve blocked ${esc(first(name))}</b><span>This is from groups you\u2019re both in</span></p><button class="pill" data-do="unblock" data-id="${f.key}">Unblock</button></div>` : ''}${doors(f.tabs)}${requestBars(f.tabs)}${simpleBars(f.key)}${asks().filter(e => S.db.tabs[e.tab].kind === 'pair' ? f.tabs.includes(e.tab) : keyOf(e.interest.by) === f.key).map(askBar).join('')}
     ${match ? `<button class="duty-bar" data-do="invite" data-id="${f.key}" data-uid="${match.uid}">${icon('invite')}<span><b>${esc(match.name)} is on TIKIT now</b><span>Invite them to this tab</span></span>${icon('next')}</button>` : !joined && t0 ? guest(t0, f.key) : ''}
     <section class="hero"><p class="lead">${lead(book.net, name)}</p>${net(book.net)}</section>
     ${tee(book.mine, book.they, 'You owe', `${esc(first(name))} owes`)}
-    <ol class="stem${book.rows.length ? '' : ' bare'}">${groups(now, name, top)}
+    <ol class="stem${book.rows.length || asked.length ? '' : ' bare'}">${asked.map(q => ghost(q, top)).join('')}${groups(now, name, top)}
       ${past.length ? `<li class="square"><span>${icon('tick')}</span><b>All square</b><small>${C.dayText(C.dayOf(book.squareAt))}</small></li>${groups(past, name, top, true)}` : ''}
-      ${book.rows.length ? '' : `<li class="empty"><b>Nothing here yet</b><span>What you owe goes on the left. What ${esc(first(name))} owes goes on the right.</span></li>`}</ol>
+      ${book.rows.length || asked.length ? '' : `<li class="empty"><b>Nothing here yet</b><span>What you owe goes on the left. What ${esc(first(name))} owes goes on the right.</span></li>`}</ol>
     ${binHtml(f.tabs)}
-    <footer class="dock">${talkButton(f.key)}${pay ? `<button class="mid" data-do="pay" data-id="${f.key}">Settle up</button>` : ''}<button class="big" data-do="add" data-id="${f.key}">${icon('plus')}Add</button></footer>` };
+    ${off ? '' : `<footer class="dock">${talkButton(f.key)}${pay ? `<button class="mid" data-do="pay" data-id="${f.key}">Settle up</button>` : ''}<button class="big" data-do="add" data-id="${f.key}">${icon('plus')}Add</button></footer>`}` };
 }
 // Direct entries first, then each trip under its own header.
 function groups(rows, name, top, past) {
@@ -240,19 +241,60 @@ function tripView(id) {
     return `<button class="row${e.dispute ? ' halt' : ''}" data-do="entry" data-id="${e.id}"><span class="cat">${e.dispute ? WARN : mark}</span><span class="txt"><b>${esc(name)}</b><span>${e.dispute ? 'Disputed, so it isn\u2019t counted' : esc(sub)}</span></span>
       <span class="amt">${e.dispute ? `<s>${amt}</s>` : amt}${e.dispute ? '' : two}</span></button>`;
   };
+  const asked = requests([id]).filter(q => !q.how && q.by === me).map(q => `<button class="row asked" data-do="request-open" data-id="${q.id}"><span class="cat">${icon('ask')}</span><span class="txt"><b>${esc(asking(q))}</b><span>Waiting for ${esc(one(q.to))} to add it</span></span><span class="amt">${q.cents ? C.money(q.cents) : ''}</span></button>`).join('');
   return {
     cls: 'trip', html: `
     ${bar(t.name, `<button class="glass" data-do="trip-menu" data-id="${id}" aria-label="More">${icon('more')}</button>`)}
     ${t.example ? '<p class="note">This group tab is an example. <button class="link" data-do="drop-example">Remove it</button></p>' : ''}
-    ${doors([id])}${asks(id).map(askBar).join('')}${guest(t, id)}
+    ${doors([id])}${requestBars([id])}${asks(id).map(askBar).join('')}${guest(t, id)}
     <section class="hero"><p class="lead">${c > 0 ? 'You get back' : c < 0 ? 'You owe' : 'You\u2019re square'}</p>${net(c)}</section>
     ${tee(left, right, 'You owe', 'You\u2019re owed')}
     ${mine.length ? `<ol class="stem ppl">${mine.map(([k, n]) => `<li class="twig ${tone(n)}"><button data-do="go" data-to="friend-${k}" style="--w:${Math.max(3, Math.abs(n) / top * 100).toFixed(1)}%"><i></i><b>${C.money(n, true)}</b><span>${esc(nameOf(k))}</span></button></li>`).join('')}</ol>` : '<i class="post"></i>'}
     ${b.each.length ? `<section class="list"><h2>Everyone<button class="link" data-do="go" data-to="board-${id}">${icon('podium')}Leaderboard</button></h2><div class="stand">${all4.map(([k, n]) => `<p>${dot(k)}<b>${esc(nameOf(k))}</b><span>${n > 0 ? `${k === me ? 'Get' : 'Gets'} back <em>${C.money(n)}</em>` : n < 0 ? `${k === me ? 'Owe' : 'Owes'} <em>${C.money(-n)}</em>` : 'Square'}</span></p>`).join('')}</div></section>` : ''}
-    <section class="list"><h2>Everything<span>${C.money(b.spent)} spent</span></h2>${all.map(row).join('') || '<p class="none">Nothing yet. Add the first thing someone paid for.</p>'}</section>
+    <section class="list"><h2>Everything<span>${C.money(b.spent)} spent</span></h2>${asked + all.map(row).join('') || '<p class="none">Nothing yet. Add the first thing someone paid for.</p>'}</section>
     ${binHtml([id])}
     <footer class="dock">${talkButton(id)}${b.few.length ? `<button class="mid" data-do="settle" data-id="${id}">Settle up</button>` : ''}<button class="big" data-do="add" data-trip="${id}">${icon('plus')}Add</button></footer>` };
 }
+
+// ---------- requests ----------
+// "Can you put this on our tab?" It's a dashed line until whoever was asked has added it, and nothing counts before then.
+const requests = tabs => (S.db.requests || []).filter(q => S.db.tabs[q.tab] && !S.db.tabs[q.tab].gone && (!tabs || tabs.includes(q.tab)) && !blocked(q.by === S.db.me.id ? q.to : q.by));
+const forMe = q => !q.how && q.to === S.db.me.id;
+const wayOf = q => !q.way ? '' : (q.way === 'in') === (q.by === S.db.me.id) ? 'in' : 'out'; // they owe me, or I owe them, from this side
+const asking = q => cap(q.title) || 'A tik';
+function ghost(q, top) {
+  const way = wayOf(q);
+  return `<li class="twig ${way} asked"><button data-do="request-open" data-id="${q.id}" style="--w:${q.cents ? Math.min(100, Math.max(12, q.cents / top * 100)).toFixed(1) : 46}%"><i></i><b>${q.cents ? C.money(way === 'in' ? q.cents : -q.cents, true) : '$?'}</b><span>${esc(asking(q))}</span><small>Waiting for ${q.by === S.db.me.id ? esc(one(q.to)) : 'you'}${waiting(q) ? icon('offline') : ''}</small></button></li>`;
+}
+function requestBars(tabs) { // the ones waiting for you, and any they've said no to
+  const saw = S.db.flags.saw || [];
+  return requests(tabs).filter(q => forMe(q) || q.how === 'no' && !saw.includes(q.id)).map(q => {
+    const t = S.db.tabs[q.tab], c = q.cents ? C.money(q.cents) : '';
+    if (q.how) return `<div class="duty-bar tip">${icon('ask')}<span><b>${esc(One(q.to))} said no</b><span>To ${esc(asking(q))}${c ? ', ' + c : ''}</span></span><button class="fix" data-do="simple-seen" data-id="${q.id}" aria-label="Got it">${icon('close')}</button></div>`;
+    return `<button class="duty-bar" data-do="request-open" data-id="${q.id}">${icon('ask')}<span><b>${esc(One(q.by))} requested a tik</b><span>${esc(asking(q))}${t.kind === 'trip' ? ` in ${esc(t.name)}${c ? ', ' + c : ''}` : c ? wayOf(q) === 'in' ? `, they\u2019d owe you ${c}` : `, you\u2019d owe ${c}` : ', how much was it?'}</span></span>${icon('next')}</button>`;
+  }).join('');
+}
+function requestHtml(q) {
+  const t = S.db.tabs[q.tab], trip = t.kind === 'trip', mine = q.by === S.db.me.id, who = esc(one(mine ? q.to : q.by)), Who = cap(who), way = wayOf(q), c = q.cents;
+  const says = trip ? mine ? `You asked ${who} to add this to ${esc(t.name)}` : `${Who} asked you to add this to ${esc(t.name)}`
+    : c ? lead(way === 'in' ? 1 : -1, one(mine ? q.to : q.by)) : mine ? way === 'in' ? `${Who} owes you for this` : `You owe ${who} for this` : way === 'in' ? `${Who} says they owe you for this` : `${Who} says you owe them for this`;
+  const note = mine ? `${Who} ${trip ? 'puts in how much, and how it\u2019s split' : c ? 'has to say yes first' : 'puts in how much it was'}. It doesn\u2019t count until then.`
+    : trip ? 'If you paid, put in how much it was, and who shares it.' : c ? 'It isn\u2019t on the tab yet. It only counts if you say yes.' : 'Do you know how much it was? It only counts once you\u2019ve put it in.';
+  return `${top(mine ? `Waiting for ${one(q.to)}` : `${One(q.by)}\u2019s request`)}<div class="scroll"><div class="head"><span class="cat">${catIcon(q.cat)}</span><h2>${esc(asking(q))}</h2>${c ? `<p class="net ${way || 'even'}" style="--n:7">${big(c)}</p>` : ''}<p>${says}</p></div><p class="hint">${note}</p>${mine ? `<dl><div><dt>Asked</dt><dd>${cap(C.ago(q.at))}</dd></div></dl>` : ''}</div>
+    <footer class="ways"><button class="way" data-do="request-no" data-id="${q.id}">${mine ? 'Take it back' : 'No thanks'}</button>${!mine && c && !trip ? `<button class="way hint" data-do="request-yes" data-id="${q.id}">Yes, add it</button>` : `<button class="way hint" data-do="request-add" data-id="${q.id}">${mine ? 'Add it myself' : trip ? 'Add it' : 'Type it in'}</button>`}</footer>
+    ${!mine && c && !trip ? `<button class="link again" data-do="request-add" data-id="${q.id}">Change it first</button>` : ''}`;
+}
+function requestSheet(id) {
+  const now = () => (S.db.requests || []).find(q => q.id === id && !q.how && S.db.tabs[q.tab]);
+  if (!now()) return toast('That\u2019s been sorted out already');
+  const s = sheet({ label: 'Request', cls: 'small request', html: requestHtml(now()), closed: () => { watch = null; } });
+  watch = () => { const q = now(); if (q) s.set(requestHtml(q)); else { s.close(); toast('That\u2019s been sorted out already'); } };
+}
+// Can the tab on the number pad be asked for something? Only if there's someone on the other side of it.
+const canAsk = () => { const t = S.db.tabs[D.tab]; return SHARED && !!S.db.me.joined && (D.friend ? !!Store.personFor(D.friend)?.uid && !blocked(D.friend) : !!t && !t.example && t.kind === 'trip' && !!askees(t).length); };
+const askees = t => others(t).filter(m => !blocked(m));
+const onlyOne = () => { const list = D.friend ? [] : askees(S.db.tabs[D.tab]); if (list.length === 1) D.to = list[0]; }; // nobody else to pick from
+const askReady = () => !!(D.title.trim() || cents()) && !(C.isSum(D.digits) && !cents()) && !!(D.friend ? D.side : D.to);
 
 // ---------- the leaderboard ----------
 const medal = (title, rows, tail = '') => !rows.length ? '' : `<section class="board"><h2>${title}</h2><ol>${rows.join('')}</ol>${tail}</section>`;
@@ -347,9 +389,9 @@ addEventListener('hashchange', () => {
 });
 // Links from notifications: open the right tab, then the entry on top of it.
 function route(r) {
-  const m = r.match(/^(entry|tab|chat|simple)-(.+)$/);
+  const m = r.match(/^(entry|tab|chat|simple|request)-(.+)$/);
   if (!m) return false;
-  if (m[1] === 'simple') {
+  if (m[1] === 'simple' || m[1] === 'request') {
     closeAll();
     history.replaceState(history.state, '', '#home');
     trail = ['home'];
@@ -506,13 +548,24 @@ function drag(s, veil) {
 const top = (title, left = 'Close', right = '') => `<header class="top"><button class="link" data-do="close">${left}</button><h2>${esc(title)}</h2>${right || '<span></span>'}</header>`;
 
 let toastTimer;
-function toast(text, undo) {
+function toast(text, undo, word = 'Undo') {
   const el = $('#toast');
-  el.innerHTML = `<span>${esc(text)}</span>${undo ? '<button class="link">Undo</button>' : ''}`;
+  el.innerHTML = `<span>${esc(text)}</span>${undo ? `<button class="link">${word}</button>` : ''}`;
   el.classList.add('on');
   if (undo) $('button', el).onclick = () => { el.classList.remove('on'); undo(); };
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('on'), undo ? 5200 : 3200);
+}
+// A message or a request that came in while TIKIT was open on something else. A phone with notifications on has said so already.
+function arrived() {
+  const list = S.came;
+  S.came = null;
+  if (S.bell || !list?.length || document.visibilityState !== 'visible') return;
+  const x = list.at(-1), t = S.db.tabs[x.tab], ask = !!x.to;
+  if (!t || t.gone || blocked(x.by)) return;
+  const k = t.kind === 'trip' ? t.id : keyOf(t.members.find(m => !isMe(m))), c = talk(k);
+  if (!ask && (!c || hushed(c) || where() === 'chat-' + k)) return;
+  toast(ask ? `${One(x.by)} requested a tik: ${asking(x)}` : `${first(author(x))}${c.trip ? ` in ${c.name}` : ''}: ${gist(x)}`, !open.length && (() => ask ? requestSheet(x.id) : go('chat-' + k)), 'Open');
 }
 
 // ---------- adding something ----------
@@ -520,7 +573,8 @@ let D = null; // what's being written right now
 const cents = () => Math.max(0, C.work(D.digits) || 0); // what's typed can be a sum, like 15+22+40/2
 const party = () => S.db.tabs[D.tab]?.members || [];
 function pad(o) {
-  D = { id: Store.uuid(), tab: null, friend: null, kind: 'owe', digits: '', title: '', cat: null, day: null, mode: null, payer: null, who: null, typed: {}, items: [], rest: false, share: null, among: null, scanBy: null, photo: null, step: 'pad', brush: null, fix: null, edit: null, ...o };
+  D = { id: Store.uuid(), tab: null, friend: null, kind: 'owe', digits: '', title: '', cat: null, day: null, mode: null, payer: null, who: null, typed: {}, items: [], rest: false, share: null, among: null, scanBy: null, photo: null, step: 'pad', brush: null, fix: null, edit: null, ask: false, side: null, to: null, req: null, ...o };
+  if (D.ask) onlyOne();
   D.sheet = sheet({ cls: 'pad still', label: 'Add', html: padHtml(), closed: () => { D = null; } });
   show();
   fillBanks();
@@ -528,37 +582,56 @@ function pad(o) {
 const redraw = () => { if (!D) return; D.sheet.el.classList.toggle('still', D.step === 'pad'); D.sheet.set(D.step === 'split' ? splitHtml() : D.step === 'items' ? itemsHtml() : D.step === 'reading' ? readingHtml() : padHtml()); if (D.step === 'pad') show(); fillBanks(); };
 
 function padHtml() {
+  if (D.ask) return requestPad();
   const trip = S.db.tabs[D.tab]?.kind === 'trip', name = D.friend ? nameOf(D.friend) : '', short = first(name), pay = D.kind === 'pay';
-  const NAMES = { '<': 'Delete', '.': 'Point', '/': 'Divide', '*': 'Times', '-': 'Minus', '+': 'Plus' }, FACES = { '<': icon('erase'), '/': '\u00f7', '*': '\u00d7', '-': '\u2212' };
-  const key = k => `<button data-key="${k}"${/[-+*/]/.test(k) ? ' class="op"' : ''} aria-label="${NAMES[k] || k}">${FACES[k] || k}</button>`;
   const pick = D.cat || C.guessCat(D.title);
   const ways = trip || D.kind === 'split' ? '<button class="big" data-do="to-split">Next</button>'
     : pay ? `<button class="way${D.hint === 'out' ? ' hint' : ''}" data-do="save-pay" data-way="out">I paid ${esc(short)}</button><button class="way${D.hint === 'in' ? ' hint' : ''}" data-do="save-pay" data-way="in">${esc(short)} paid me</button>`
-      : `<button class="way out" data-do="save-owe" data-way="out"><i>\u2212</i>I owe ${esc(short)}</button><button class="way in" data-do="save-owe" data-way="in"><i>+</i>${esc(short)} owes me</button>`;
+      : `<button class="way out${D.way === 'in' ? ' dim' : ''}" data-do="save-owe" data-way="out"><i>\u2212</i>I owe ${esc(short)}</button><button class="way in${D.way === 'out' ? ' dim' : ''}" data-do="save-owe" data-way="in"><i>+</i>${esc(short)} owes me</button>`;
   return `<header class="top"><button class="link" data-do="close">Cancel</button>
-    ${D.edit || pay ? `<h2>${pay ? 'Settle up' : 'Change it'}</h2>` : `<button class="where" data-do="where"><span>${esc(trip ? S.db.tabs[D.tab].name : name)}</span>${icon('down')}</button>`}${D.edit || pay ? '<span></span>' : `<label class="link scan-in">${icon('scan')}<span>Scan receipt</span><input type="file" id="receipt" data-in="receipt" accept="image/*" aria-label="Scan a receipt"></label>`}</header>
+    ${D.edit || pay || D.req ? `<h2>${pay ? 'Settle up' : D.edit ? 'Change it' : esc(D.head)}</h2>` : `<button class="where" data-do="where"><span>${esc(trip ? S.db.tabs[D.tab].name : name)}</span>${icon('down')}</button>`}${D.edit || pay ? '<span></span>' : `<label class="link scan-in${D.req ? ' short' : ''}">${icon('scan')}<span>Scan receipt</span><input type="file" id="receipt" data-in="receipt" accept="image/*" aria-label="Scan a receipt"></label>`}</header>
     <output class="amount" id="amount" aria-live="polite"></output>
     ${pay ? `<div class="scroll"><p class="hint">${D.owed ? `${lead(D.owed, name)} ${C.money(Math.abs(D.owed))}. Change the amount if it\u2019s only part of it.` : 'You two are square right now.'}</p>${D.owed ? bankSlot(D.owed < 0 ? D.friend : 'me') : ''}${D.owed && SHARED && Store.personFor(D.friend)?.uid ? `<button class="pass-on" data-do="simple" data-id="${D.friend}">${icon('swap')}<span><b>Simple settle</b><span>${D.owed < 0 ? `Pay someone ${esc(short)} owes` : `${esc(short)} pays someone you owe`}</span></span>${icon('next')}</button>` : ''}</div>` : `
     <input class="what" id="what" data-in="title" placeholder="What\u2019s it for?" maxlength="80" autocomplete="off" enterkeyhint="done" value="${esc(D.title)}" aria-label="What\u2019s it for?">
     <div class="cats" role="radiogroup" aria-label="Category">${cats().map(c => `<button role="radio" aria-checked="${c === pick}" data-do="cat" data-id="${esc(c)}">${catIcon(c)}<span>${esc(C.catName(c))}</span></button>`).join('')}<button data-do="new-cat">${icon('plus')}<span>New</span></button></div>
-    <div class="opts"><label>${icon('day')}<span id="dayText">${C.dayText(D.day || C.dayOf())}</span><input type="date" id="day" data-in="day" max="${C.dayOf()}" value="${D.day || C.dayOf()}" aria-label="Date"></label>
-      <label class="${D.photo ? 'on' : ''}">${icon('camera')}<span>${D.photo ? 'Photo added' : 'Photo'}</span><input type="file" id="photo" data-in="photo" accept="image/*" aria-label="Add a photo"></label>
-      ${trip || D.edit ? '' : `<button data-do="to-split">${icon('split')}<span>Split a bill</span></button>`}</div>`}
-    <div class="keys">${['1', '2', '3', '/', '4', '5', '6', '*', '7', '8', '9', '-', '.', '0', '<', '+'].map(key).join('')}</div>
+    <div class="opts">${dayOpt()}
+      <label class="${D.photo ? 'on' : ''}">${icon(D.photo ? 'tick' : 'camera')}<span>Photo</span><input type="file" id="photo" data-in="photo" accept="image/*" aria-label="${D.photo ? 'Photo added. Change it' : 'Add a photo'}"></label>
+      ${trip || D.edit ? '' : `<button data-do="to-split" aria-label="Split a bill">${icon('split')}<span>Split</span></button>`}${!D.edit && !D.req && canAsk() ? askOpt() : ''}</div>`}
+    ${keysHtml()}
     <footer class="ways">${ways}</footer>`;
+}
+const dayOpt = () => `<label>${icon('day')}<span id="dayText">${C.dayText(D.day || C.dayOf())}</span><input type="date" id="day" data-in="day" max="${C.dayOf()}" value="${D.day || C.dayOf()}" aria-label="Date"></label>`;
+const askOpt = () => `<button${D.ask ? ' class="on"' : ''} data-do="ask-mode" aria-pressed="${D.ask}">${icon(D.ask ? 'tick' : 'ask')}<span>Request</span></button>`;
+function keysHtml() {
+  const NAMES = { '<': 'Delete', '.': 'Point', '/': 'Divide', '*': 'Times', '-': 'Minus', '+': 'Plus' }, FACES = { '<': icon('erase'), '/': '\u00f7', '*': '\u00d7', '-': '\u2212' };
+  const key = k => `<button data-key="${k}"${/[-+*/]/.test(k) ? ' class="op"' : ''} aria-label="${NAMES[k] || k}">${FACES[k] || k}</button>`;
+  return `<div class="keys">${['1', '2', '3', '/', '4', '5', '6', '*', '7', '8', '9', '-', '.', '0', '<', '+'].map(key).join('')}</div>`;
+}
+// The same pad, for asking somebody else to add it. The amount can be left out, because often only they know it.
+function requestPad() {
+  const t = S.db.tabs[D.tab], trip = !D.friend, name = trip ? '' : nameOf(D.friend), short = first(name), who = trip ? D.to && one(keyOf(D.to)) : short;
+  const side = (id, text) => `<button role="radio" class="${id}" aria-checked="${D.side === id}" data-do="side" data-id="${id}">${esc(text)}</button>`;
+  return `<header class="top"><button class="link" data-do="close">Cancel</button><button class="where" data-do="where"><span>${esc(trip ? t.name : name)}</span>${icon('down')}</button><span></span></header>
+    <output class="amount" id="amount" aria-live="polite"></output>
+    <input class="what" id="what" data-in="title" placeholder="What\u2019s it for?" maxlength="80" autocomplete="off" enterkeyhint="done" value="${esc(D.title)}" aria-label="What\u2019s it for?">
+    ${trip ? `<div class="chips askees" role="radiogroup" aria-label="Who should add it?">${askees(t).map(m => chip(m, D.to === m, 'ask-who')).join('')}</div>` : `<div class="seg sides" role="radiogroup" aria-label="Who owes it?">${side('out', `I owe ${short}`)}${side('in', `${short} owes me`)}</div>`}
+    <p class="hint">${trip ? 'Pick whoever paid. They put in how much it was, and who shares it.' : `Not sure how much? Leave it out, and ${esc(short)} puts it in. It only counts once they say yes.`}</p>
+    <div class="opts">${dayOpt()}${askOpt()}</div>
+    ${keysHtml()}
+    <footer class="ways"><button class="big" data-do="request-go">${who ? `Ask ${esc(who)}` : 'Ask them'}</button></footer>`;
 }
 function show() { // the big number, and whether the buttons are ready
   const a = $('#amount');
   if (!a) return;
   const sum = C.isSum(D.digits), [w, c] = (sum ? C.fromCents(cents()) : D.digits).split('.'), whole = w ? Number(w).toLocaleString('en-US') : '0';
   // A sum sits above what it comes to. The = ties up what's been typed so far, so halving it halves all of it.
-  a.innerHTML = `${sum ? `<span class="sums"><span>${C.sumText(D.digits)}</span>${C.press(D.digits, '=') !== D.digits ? '<button data-key="=" aria-label="Equals">=</button>' : ''}</span>` : ''}<span><i>$</i>${whole}${c === undefined ? '' : `<small>.${c}</small>`}</span>`;
+  a.innerHTML = D.ask && !D.digits ? '<span><i>$</i>?</span>' : `${sum ? `<span class="sums"><span>${C.sumText(D.digits)}</span>${C.press(D.digits, '=') !== D.digits ? '<button data-key="=" aria-label="Equals">=</button>' : ''}</span>` : ''}<span><i>$</i>${whole}${c === undefined ? '' : `<small>.${c}</small>`}</span>`;
   a.classList.toggle('nil', sum ? !cents() : !D.digits);
   a.classList.toggle('sum', sum);
   a.style.setProperty('--n', whole.length + (c === undefined ? 1 : c.length + 2));
   const line = $('.sums span', a);
   if (line) { line.scrollLeft = line.scrollWidth; line.classList.toggle('long', line.scrollLeft > 0); }
-  $$('.ways button').forEach(b => { b.disabled = !cents() && b.dataset.do !== 'to-split'; });
+  $$('.ways button').forEach(b => { b.disabled = D.ask ? !askReady() : !cents() && b.dataset.do !== 'to-split'; });
 }
 function key(k) {
   if (!D || D.step !== 'pad') return;
@@ -570,7 +643,7 @@ function key(k) {
 }
 
 // It's for a different tab after all, so whoever was picked on the last one isn't any more.
-const retab = (friend, tab) => Object.assign(D, { friend, tab, kind: 'owe', payer: null, who: null, mode: null, scanBy: null, typed: {}, brush: null, rest: false, share: null, among: null, items: D.items.map(({ auto, ...i }) => ({ ...i, who: [] })) });
+const retab = (friend, tab) => Object.assign(D, { friend, tab, to: null, kind: 'owe', payer: null, who: null, mode: null, scanBy: null, typed: {}, brush: null, rest: false, share: null, among: null, items: D.items.map(({ auto, ...i }) => ({ ...i, who: [] })) });
 function target() { // the tab this goes in, started now if it's a friend you've only shared trips with
   if (D.tab) return D.tab;
   const f = friend(D.friend);
@@ -583,10 +656,11 @@ function newTab(kind, name, ids, fresh = []) {
   return id;
 }
 function write(e, say) {
-  const old = D.edit && S.db.entries[D.edit], fresh = !old, id = fresh ? D.id : D.edit, photo = D.photo;
+  const old = D.edit && S.db.entries[D.edit], fresh = !old, id = fresh ? D.id : D.edit, photo = D.photo, request = fresh && D.req || undefined, asked = request ? D.asker : old?.split?.asked;
   if (C.isSum(D.digits) && e.kind !== 'pay') e.split = { ...e.split, sum: D.digits.replace(/[-+*/.]+$/, '') }; // so everyone can see how it was worked out
+  if (asked) e.split = { ...e.split, asked };
   S.fresh = id;
-  act({ t: 'entry', e: { id, tab: D.tab, title: D.title.trim(), cat: D.cat || C.guessCat(D.title) || 'misc', day: D.day || C.dayOf(), at: old?.at || Date.now(), photo: !!photo || !!old?.photo, scanBy: null, split: null, ...e } });
+  act({ t: 'entry', request, e: { id, tab: D.tab, title: D.title.trim(), cat: D.cat || C.guessCat(D.title) || 'misc', day: D.day || C.dayOf(), at: old?.at || Date.now(), photo: !!photo || !!old?.photo, scanBy: null, split: null, ...e } });
   if (photo) Store.addPhoto(id, photo);
   closeAll();
   setTimeout(() => { if (S.fresh === id) S.fresh = null; }, 1500);
@@ -749,7 +823,7 @@ function entryHtml(id) {
     ${rateBox(e, t)}
     <div id="slip"></div>
     ${!gone && talk(pair ? keyOf(them[0]) : t.id) ? `<button class="soft" data-do="ask-about" data-id="${id}">${icon('chat')}Ask about this</button>` : ''}
-    <dl>${gone && e.dispute ? `<div><dt>Disputed by</dt><dd>${isMe(e.dispute.by) ? mine ? esc(other) : 'You' : esc(nameOf(e.dispute.by))}</dd></div>${e.dispute.note ? `<div><dt>Why</dt><dd>${esc(e.dispute.note)}</dd></div>` : ''}` : ''}${e.split?.sum ? `<div class="worked"><dt>Worked out</dt><dd>${esc(C.sumText(String(e.split.sum)))}</dd></div>` : ''}<div><dt>Date</dt><dd>${C.dayText(e.kind === 'interest' ? C.dayOf(e.at) : e.day)}</dd></div>${e.kind === 'owe' || e.kind === 'split' ? `<div><dt>Category</dt><dd>${esc(C.catName(e.cat))}</dd></div>` : ''}${e.simple ? `<div><dt>Agreed by</dt><dd>You, ${esc(and([e.simple.payer, e.simple.mid, e.simple.payee].filter(k => !isMe(k)).map(One)))}</dd></div>` : ''}<div><dt>${e.simple ? 'Asked' : 'Added'} by</dt><dd>${mine ? 'You' : esc(nameOf(e.by))}, ${C.ago(e.at)}</dd></div>${pair ? '' : `<div><dt>Group tab</dt><dd>${esc(t.name)}</dd></div>`}</dl>
+    <dl>${gone && e.dispute ? `<div><dt>Disputed by</dt><dd>${isMe(e.dispute.by) ? mine ? esc(other) : 'You' : esc(nameOf(e.dispute.by))}</dd></div>${e.dispute.note ? `<div><dt>Why</dt><dd>${esc(e.dispute.note)}</dd></div>` : ''}` : ''}${e.split?.sum ? `<div class="worked"><dt>Worked out</dt><dd>${esc(C.sumText(String(e.split.sum)))}</dd></div>` : ''}<div><dt>Date</dt><dd>${C.dayText(e.kind === 'interest' ? C.dayOf(e.at) : e.day)}</dd></div>${e.kind === 'owe' || e.kind === 'split' ? `<div><dt>Category</dt><dd>${esc(C.catName(e.cat))}</dd></div>` : ''}${e.simple ? `<div><dt>Agreed by</dt><dd>You, ${esc(and([e.simple.payer, e.simple.mid, e.simple.payee].filter(k => !isMe(k)).map(One)))}</dd></div>` : ''}<div><dt>${e.simple ? 'Asked' : 'Added'} by</dt><dd>${mine ? 'You' : esc(nameOf(e.by))}, ${C.ago(e.at)}</dd></div>${e.split?.asked ? `<div><dt>Requested by</dt><dd>${esc(nameOf(e.split.asked))}</dd></div>` : ''}${pair ? '' : `<div><dt>Group tab</dt><dd>${esc(t.name)}</dd></div>`}</dl>
     ${log.length ? `<h3>Changes</h3><div class="log">${log.map(l => `<p>${esc(cap(nameOf(l.by)))} ${esc(l.text)}<span>${C.ago(l.at)}</span></p>`).join('')}</div>` : ''}
     <div class="acts">${canStop ? `<button class="soft warnish" data-do="dispute" data-id="${id}">${WARN}${mine ? `${esc(pair ? other : 'Someone')} disputes this` : 'Dispute this'}</button>` : ''}${e.simple && !gone ? `<button class="soft" data-do="simple-undo" data-id="${e.simple.id}">Undo it</button><button class="link again" data-do="help" data-id="simple">How does this work?</button>` : mine && !gone ? `<button class="soft" data-do="delete" data-id="${id}">${icon('bin')}Delete</button>` : ''}</div></div>`;
 }
@@ -837,7 +911,7 @@ function settleHtml(t) {
 const others = t => t.members.filter(m => !isMe(m) && S.db.people[m]?.uid);
 function talk(k) {
   const t = S.db.tabs[k];
-  if (!SHARED || !S.db.me.joined) return null;
+  if (!SHARED || !S.db.me.joined || blocked(k)) return null;
   if (t) return t.gone || t.example || t.kind !== 'trip' || !others(t).length ? null : { key: k, tabs: [k], name: t.name, trip: t };
   const p = Store.personFor(k), on = x => x.members.some(m => keyOf(m) === k), pairs = tabsOf('pair').filter(on).sort((a, b) => a.at - b.at);
   return p?.uid && !isMe(p.id) && (pairs.length || tabsOf('trip').some(on)) ? { key: k, tabs: pairs.map(x => x.id), name: nameOf(k) } : null;
@@ -880,13 +954,20 @@ function chatView(k) {
   return {
     cls: 'chat', look: c.tabs, live: (el, first) => fillChat(el, c, first), html: `
     <header class="bar"><button class="glass" data-do="back" aria-label="Back">${icon('back')}</button><button class="with" data-do="go" data-to="${c.trip ? 'trip-' : 'friend-'}${k}"></button><button class="glass" data-do="talk-menu" data-id="${k}" aria-label="More">${icon('more')}</button></header>
-    <div class="lines${c.trip ? ' group' : ''}" role="log" aria-label="Messages" tabindex="-1"></div><button class="pill down" data-do="to-end">New messages</button>
-    <footer class="write"><div class="re"></div><div class="typebox"><textarea id="say" data-in="say" rows="1" maxlength="1000" placeholder="Message" enterkeyhint="send" aria-label="Message ${esc(c.name)}">${esc(draft)}</textarea><button class="send" data-do="send" aria-label="Send" ${draft.trim() ? '' : 'disabled'}>${icon('up')}</button></div></footer>` };
+    <div class="rqs"></div><div class="lines${c.trip ? ' group' : ''}" role="log" aria-label="Messages" tabindex="-1"></div><button class="pill down" data-do="to-end">New messages</button>
+    <footer class="write"><div class="hear"></div><div class="re"></div><div class="typebox"><button class="extra" data-do="talk-add" data-id="${k}" aria-label="Add or request a tik">${icon('plus')}</button><textarea id="say" data-in="say" rows="1" maxlength="1000" placeholder="Message" enterkeyhint="send" aria-label="Message ${esc(c.name)}">${esc(draft)}</textarea><button class="send" data-do="send" aria-label="Send" ${draft.trim() ? '' : 'disabled'}>${icon('up')}</button></div></footer>` };
 }
 function fillChat(el, c, first) { // only what's changed, so whatever's being typed is left alone
   const box = $('.lines', el), list = said(c), t = c.trip, n = (!t && friend(c.key)?.book.net) || 0, was = el.had;
   const head = `<b>${esc(c.name)}${hushed(c) ? icon('hush') : ''}</b><span class="${tone(n)}">${t ? esc(and(t.members.filter(m => !isMe(m)).map(m => first1(m)))) : n > 0 ? `Owes you ${C.money(n)}` : n < 0 ? `You owe ${C.money(-n)}` : 'All square'}</span>`;
   if (el.head !== head) $('.with', el).innerHTML = el.head = head;
+  const waits = requestBars(c.tabs), hear = hearHtml(c);
+  if (el.waits !== waits || el.hear !== hear) {
+    const low = el.low !== false;
+    $('.rqs', el).innerHTML = el.waits = waits;
+    $('.hear', el).innerHTML = el.hear = hear;
+    if (low) box.scrollTop = box.scrollHeight; // those two take some of the room, so stay at the end
+  }
   if (first) {
     el.from = unread(c)[0]?.id;
     box.addEventListener('scroll', () => { el.low = box.scrollHeight - box.scrollTop - box.clientHeight < 70; if (el.low) $('.down', el).classList.remove('on'); }, { passive: true });
@@ -910,6 +991,19 @@ function fillChat(el, c, first) { // only what's changed, so whatever's being ty
   for (const tab of c.tabs) Store.seen(tab, Math.max(0, ...list.filter(m => m.tab === tab && m.by !== S.db.me.id).map(m => m.at)));
 }
 const first1 = m => first(nameOf(m));
+// What's stopping this phone from saying when there's a message, if anything is.
+function deaf() {
+  if (!SHARED || !S.db.me.joined) return '';
+  if (Store.canNotify()) return Notification.permission === 'denied' ? 'denied' : S.bell === false || S.bell === null && Notification.permission === 'default' ? 'off' : '';
+  return !installed() && BROWSER && !ANDROID ? 'home' : ''; // iPhones only allow it from the Home Screen
+}
+function hearHtml(c) { // offered where it matters, then left alone for two weeks after a "not now"
+  const why = deaf(), { quiet, bell } = S.db.flags;
+  if (!why || why === 'off' && bell === false || hushed(c) || quiet > Date.now() - 14 * 864e5) return ''; // false: switched off here on purpose
+  return `<div class="duty-bar tip"><button data-do="bell-fix">${icon('bell')}<span><b>Get told when ${c.trip ? 'there\u2019s a new message' : `${esc(first(c.name))} messages you`}</b><span>${why === 'off' ? 'Turn on notifications' : why === 'denied' ? 'They\u2019re switched off for TIKIT' : 'Put TIKIT on your Home Screen first'}</span></span></button><button class="fix" data-do="bell-later" aria-label="Not now">${icon('close')}</button></div>`;
+}
+const bellHelp = () => sheet({ label: 'Turn on notifications', cls: 'small', html: `${top('Turn on notifications')}<div class="scroll"><p class="hint">They\u2019re switched off for TIKIT on this ${BROWSER ? ANDROID ? 'phone' : 'iPhone' : 'computer'}, and only you can switch them back on.</p><ol class="steps">${(!BROWSER ? ['Click the symbol at the start of the address bar.', 'Allow <b>Notifications</b>, then come back here.']
+  : ANDROID ? ['Press and hold the TIKIT icon, then tap <b>App info</b>.', 'Tap <b>Notifications</b>, and turn them on.', 'Come back here. They\u2019ll be on.'] : ['Open your iPhone\u2019s <b>Settings</b>, and tap <b>Notifications</b>.', 'Find <b>TIKIT</b>, and turn on <b>Allow Notifications</b>.', 'Come back here. They\u2019ll be on.']).map(x => `<li>${x}</li>`).join('')}</ol></div>` });
 const LINK = /\bhttps?:\/\/[^\s<>"]*[^\s<>"'.,;:!?)\]}]/g;
 function linked(text) {
   let out = '', at = 0;
@@ -1009,12 +1103,13 @@ function simpleSheet(z) {
   };
   watch();
 }
-let due = null; // one that a notification was about, which might not have arrived yet
+let due = null; // the simple settle or request that a notification was about, which might not have arrived yet
 function openDue() {
-  const z = due && S.db.simples?.find(x => x.id === due && !x.how);
-  if (!z || open.length) return;
+  if (!due || open.length) return;
+  const z = S.db.simples?.find(x => x.id === due && !x.how), q = requests().find(x => x.id === due && !x.how);
+  if (!z && !q) return;
   due = null;
-  simpleSheet(z);
+  if (z) simpleSheet(z); else requestSheet(q.id);
 }
 // What's going on with them, for the first screen and for one friend's tab.
 function simpleBars(k) {
@@ -1040,7 +1135,7 @@ const sameName = (a, b) => a.trim().split(/\s+/)[0].toLowerCase() === b.trim().s
 // People you already share something with, who aren't in this tab.
 const known = t => {
   const on = new Set(Object.values(S.db.tabs).filter(x => !x.gone).flatMap(x => x.members.map(keyOf)));
-  return [...new Map(Object.values(S.db.people).filter(p => p.uid && !isMe(p.id) && on.has(p.uid) && !t.members.some(m => keyOf(m) === p.uid)).map(p => [p.uid, p])).values()];
+  return [...new Map(Object.values(S.db.people).filter(p => p.uid && !isMe(p.id) && !blocked(p.uid) && on.has(p.uid) && !t.members.some(m => keyOf(m) === p.uid)).map(p => [p.uid, p])).values()];
 };
 let I = null; // who's being invited, and to which tab
 async function invite(id, uid) {
@@ -1091,6 +1186,7 @@ const site = () => location.origin + location.pathname;
 const tiles = () => `<div class="tiles"><button data-do="scan-code">${icon('scan')}<b>Scan a code</b></button><button data-do="my-code">${icon('code')}<b>My code</b></button><button data-do="bump">${icon('bump')}<b>Bump phones</b></button></div>`;
 const later = what => sheet({ label: what, cls: 'small', html: `${top(what)}<div class="scroll"><p class="hint">This needs both phones on the shared version. It switches on once TIKIT is online with its database.</p></div>` });
 
+const isBlocked = name => `You\u2019ve blocked ${name}. Unblock them in Settings first`;
 // "@sam" finds an account, a pasted invite opens it, and anything else is just a name.
 async function lookUp(text) {
   if (!text.startsWith('@')) return { name: text };
@@ -1099,6 +1195,7 @@ async function lookUp(text) {
     const r = await Store.find(text.slice(1).trim());
     if (!r) toast(`Nobody\u2019s called ${text}`);
     else if (r.self) toast('That\u2019s you');
+    else if (blocked(r.id)) toast(isBlocked(r.name));
     else return { name: r.name, uid: r.id, known: r.known };
   } catch { toast('Usernames need signal'); }
   return null;
@@ -1117,7 +1214,7 @@ async function meeting(code) {
   const before = new Set(Object.keys(S.db.tabs));
   try {
     const r = await Store.meet(code, true);
-    if (!r.ok) return toast(r.self ? 'That\u2019s your own code' : 'That code doesn\u2019t work any more. Ask them to open theirs again');
+    if (!r.ok) return toast(r.blocked ? isBlocked(r.name) : r.self ? 'That\u2019s your own code' : 'That code doesn\u2019t work any more. Ask them to open theirs again');
     met(r, before);
   } catch { toast('No signal. Try again in a moment'); }
 }
@@ -1145,7 +1242,7 @@ const field = () => $('#field')?.value.trim().replace(/\s+/g, ' ') || '';
 
 let T = null; // the trip being set up
 function tripForm() {
-  const known = friends().map(f => f.id);
+  const known = friends().filter(f => !blocked(f.key)).map(f => f.id);
   return `${top('New group tab')}<div class="scroll"><label class="field"><span>Name</span><input id="field" data-in="trip-name" maxlength="40" autocomplete="off" placeholder="Coast weekend, Mum’s present" value="${esc(T.name)}"></label>
     <h3>Who\u2019s in it?</h3><div class="chips wrap">${known.map(id => `<button class="chip" role="checkbox" aria-checked="${T.ids.has(id)}" data-do="trip-who" data-id="${id}">${dot(id)}<span>${esc(nameOf(id))}</span></button>`).join('')}${T.fresh.map(p => `<button class="chip" role="checkbox" aria-checked="true" data-do="trip-un" data-id="${p.id}"><i class="dot you">${esc(initials(p.name))}</i><span>${esc(p.name)}</span></button>`).join('')}</div>
     <div class="adder"><input id="newbie" maxlength="40" autocomplete="off" autocapitalize="words" enterkeyhint="done" placeholder="Name or @username" aria-label="Someone else\u2019s name or username"><button class="pill" data-do="trip-add">Add</button></div>
@@ -1161,7 +1258,7 @@ function meHtml() {
     ${SHARED ? `<button class="row plain" data-do="share-app">${icon('share')}<span class="txt"><b>Share TIKIT</b><span>Anyone can make their own account</span></span></button>` : ''}
     <label class="field"><span>Your bank number${me.bank ? '' : ' <em>Not added yet</em>'}</span><input id="mybank" data-in="mybank" maxlength="60" autocomplete="off" placeholder="So friends can pay you back" value="${esc(me.bank || '')}"></label>
     <p class="hint">Friends you share a tab with see this when they go to pay you.</p>
-    ${SHARED ? `<h3>Notifications</h3>${Store.canNotify() ? `<label class="check"><input type="checkbox" id="bell" data-in="bell" ${window.Notification?.permission === 'granted' && S.db.flags.bell && S.bell !== false ? 'checked' : ''}><i class="box">${icon('tick')}</i><span><b>Tell me what\u2019s new</b><span>New tiks, messages, disputes, interest, payments and reminders</span></span></label>` : '<p class="hint">iPhones only allow these once TIKIT is on your Home Screen.</p>'}
+    ${SHARED ? `<h3>Notifications</h3>${Store.canNotify() ? `<label class="check"><input type="checkbox" id="bell" data-in="bell" ${window.Notification?.permission === 'granted' && S.db.flags.bell && S.bell !== false ? 'checked' : ''}><i class="box">${icon('tick')}</i><span><b>Tell me what\u2019s new</b><span>Messages, requests, new tiks, disputes, interest, payments and reminders</span></span></label>` : `<p class="hint">${installed() ? 'This iPhone needs a newer version of iOS before it can do this.' : 'iPhones only allow these once TIKIT is on your Home Screen.'}</p>`}
       <p class="hint">If you owe someone for a week you get one reminder, then one a day for a week, then two a day.</p>` : ''}
     ${SHARED && me.toured !== undefined ? `<h3>Leaderboard</h3>${me.hidden ? `<p class="hint">${esc(me.keeper || 'An admin')} took you off the public one.</p>` : boardSwitch()}` : ''}
     ${SHARED && !installed() && BROWSER ? `<button class="row plain" data-do="home-screen">${icon('share')}<span class="txt"><b>Put TIKIT on your Home Screen</b></span></button>` : ''}
@@ -1169,6 +1266,7 @@ function meHtml() {
     <h3>Move your tabs</h3><button class="row plain" data-do="copy-out">${icon('copy')}<span class="txt"><b>Copy all my tabs</b><span>To paste into another copy of TIKIT</span></span></button>
     <div class="adder"><input id="paste" autocomplete="off" placeholder="Paste copied tabs here" aria-label="Paste copied tabs here"><button class="pill" data-do="copy-in">Bring in</button></div>
     ${SHARED ? `<h3>Your account</h3>${me.admin ? `<button class="row plain" data-do="go" data-to="people">${icon('people')}<span class="txt"><b>Accounts</b><span>Let people in, delete empty ones</span></span></button>` : ''}<button class="row plain" data-do="log-in-else">${icon('phone')}<span class="txt"><b>Log in elsewhere</b><span>${installed() ? 'On another phone, or in Safari' : 'On another phone, or your Home Screen'}</span></span></button>
+    ${S.db.blocked?.length ? `<button class="row plain" data-do="blocked">${icon('block')}<span class="txt"><b>Blocked people</b><span>${S.db.blocked.length === 1 ? '1 person' : S.db.blocked.length + ' people'}</span></span></button>` : ''}
     <button class="row plain" data-do="log-out">${icon('exit')}<span class="txt"><b>Log out</b><span>You\u2019re @${esc(me.handle)} here</span></span></button>` : ''}
     ${PREVIEW ? '<p class="hint">This is the try-out, so everything stays on this phone. Usernames, invites, bumping and notifications switch on once TIKIT is online.</p>' : ''}</div>`;
 }
@@ -1307,7 +1405,7 @@ function offer() {
   let look = false;
   const s = sheet({ label: 'A quick look around', cls: 'small', html: `${top('')}<div class="scroll meet"><div class="peek">${tee(1, 2, '', '')}<i class="post"></i></div><h2>Want a quick look around?</h2><p class="hint">It takes about a minute. It\u2019s always there under ? at the top, with simple steps for everything else.</p>
       ${me.board === null ? boardSwitch() : ''}<button class="big" data-look="1">Show me around</button><button class="soft" data-do="close">Not now</button></div>`,
-    closed() { const box = $('#boardin', s.el); act({ t: 'toured', ...(box ? { board: box.checked } : {}) }); if (look) { S.db.flags.news = 1; DO.tour(); } } });
+    closed() { const box = $('#boardin', s.el); act({ t: 'toured', ...(box ? { board: box.checked } : {}) }); if (look) { S.db.flags.news = Store.NEWS; DO.tour(); } } });
   const box = $('[data-in=board]', s.el);
   if (box) { box.checked = true; box.id = 'boardin'; box.removeAttribute('data-in'); } // saved when this closes
   s.el.addEventListener('click', e => { if (e.target.closest('[data-look]')) { look = true; s.close(); } });
@@ -1353,7 +1451,7 @@ function homeDone(next) { // the copy on the Home Screen has been opened
 }
 function bellStep(next = 'home') { // the first time it's opened from the Home Screen, which is the first time an iPhone allows this
   if (!Store.canNotify() || Notification.permission !== 'default') return arrive(next);
-  full(`<div class="bell">${icon('bell')}</div><h1>Turn on notifications?</h1><p class="lead">TIKIT can tell you when someone adds a tik, disputes one, or pays you back.</p><button class="big" data-do="bell-on" data-to="${esc(next)}">Turn on notifications</button>${notNow(next)}`);
+  full(`<div class="bell">${icon('bell')}</div><h1>Turn on notifications?</h1><p class="lead">TIKIT can tell you when someone messages you, requests a tik, or pays you back.</p><button class="big" data-do="bell-on" data-to="${esc(next)}">Turn on notifications</button>${notNow(next)}`);
 }
 // Straight after logging in, here or from another account. Starting the page again leaves nothing behind from before.
 const entered = (to = 'home') => installed() || !BROWSER ? reloadAt(to) : homeStep(to);
@@ -1379,7 +1477,7 @@ async function joining(code, { only, icon } = {}) {
   if (have) { history.replaceState(history.state, '', '#home'); return begin('tab-' + have.id); }
   if (flags.knock?.code === code) return void atDoor(); // already asked, and waiting
   full(`${logo}<p class="lead">Opening your invite</p>`);
-  try { J = { taken: [], ...await Store.peek(code), code, only, pick: null }; } catch { return icon ? begin('home') : noSignal('Your invite'); }
+  try { J = { taken: [], ...await Store.peek(code), code, only, pick: null }; } catch (e) { if (e.said) { history.replaceState(history.state, '', '#home'); begin('home'); return toast(e.message); } return icon ? begin('home') : noSignal('Your invite'); }
   if (J.here) { history.replaceState(history.state, '', '#home'); await Store.sync(); return begin('tab-' + J.tab); }
   if (icon && !J.ok) { dealtWith(code); return begin('home'); } // that tab is long gone
   if (!J.ok || (J.kind === 'pair' && !J.free.length)) return usedHtml();
@@ -1417,18 +1515,55 @@ const DO = {
   me: () => sheet({ label: 'Settings', html: meHtml() }),
 
   add(d) {
-    if (d.trip) return pad({ tab: d.trip });
-    if (d.id) return pad({ friend: d.id });
-    const list = friends(), trips = tabsOf('trip');
-    if (!list.length && !trips.length) return DO['new-friend']();
+    const ask = !!d.ask, more = ask ? { ask } : {};
+    if (d.trip) return pad({ tab: d.trip, ...more });
+    if (d.id) return pad({ friend: d.id, ...more });
+    const list = friends().filter(f => !blocked(f.key) && (!ask || Store.personFor(f.key)?.uid)), trips = tabsOf('trip').filter(t => !ask || !t.example && askees(t).length);
+    if (!list.length && !trips.length) return ask ? toast('First, invite a friend to one of your tabs') : DO['new-friend']();
     const last = [...trips.map(t => ({ tab: t.id, at: Math.max(t.at, ...live(t.id).map(e => e.at)) })), ...list.filter(f => f.tabs.length).map(f => ({ friend: f.key, at: f.last }))].sort((a, b) => b.at - a.at)[0] || { friend: list[0].key };
     delete last.at;
-    pad(last);
+    pad({ ...last, ...more });
   },
+  request: d => DO.add({ ...d, ask: 1 }),
   where() {
-    menu('Whose tab?', [...friends().map(f => ['person', f.name, 'to-tab', { friend: f.key }]), ...tabsOf('trip').map(t => ['ticket', t.name, 'to-tab', { tab: t.id }]), ['plus', 'Someone new', 'new-friend']]);
+    menu('Whose tab?', [...friends().filter(f => !blocked(f.key)).map(f => ['person', f.name, 'to-tab', { friend: f.key }]), ...tabsOf('trip').map(t => ['ticket', t.name, 'to-tab', { tab: t.id }]), ['plus', 'Someone new', 'new-friend']]);
   },
-  'to-tab'(d) { shut(); retab(d.friend || null, d.tab || null); redraw(); },
+  'to-tab'(d) { shut(); retab(d.friend || null, d.tab || null); if (D.ask && !canAsk()) { D.ask = false; toast(d.friend ? `${first(nameOf(d.friend))} isn\u2019t on TIKIT yet, so add it yourself` : 'Nobody else is on that one yet, so add it yourself'); } redraw(); },
+  'ask-mode'() { D.ask = !D.ask; if (D.ask) onlyOne(); redraw(); },
+  side(d) { D.side = d.id; redraw(); },
+  'ask-who'(d) { D.to = d.id; redraw(); },
+  'request-go'() {
+    if (!askReady()) return;
+    target();
+    const t = S.db.tabs[D.tab], pair = t.kind === 'pair', to = keyOf(pair ? t.members.find(m => !isMe(m)) : D.to), id = D.id, title = D.title.trim();
+    act({ t: 'request', id, tab: t.id, to, title, cat: D.cat || C.guessCat(title) || 'misc', day: D.day || C.dayOf(), cents: cents() || null, way: pair ? D.side : null, at: Date.now() });
+    closeAll();
+    toast(`Asked ${one(to)}`, () => act({ t: 'request-no', id }));
+  },
+  'request-open'(d) { requestSheet(d.id); },
+  'request-yes'(d) {
+    const q = requests().find(x => x.id === d.id);
+    if (!q) return shut();
+    const t = S.db.tabs[q.tab], me = mineIn(t), them = t.members.find(m => !isMe(m)), theirs = wayOf(q) === 'in', id = Store.uuid(), c = q.cents;
+    closeAll();
+    S.fresh = id;
+    act({ t: 'entry', request: q.id, e: { id, tab: t.id, kind: 'owe', title: q.title, cat: q.cat, day: q.day, cents: c, payer: theirs ? me : them, shares: { [theirs ? them : me]: c }, at: Date.now(), photo: false, scanBy: null, split: { asked: q.by } } });
+    setTimeout(() => { if (S.fresh === id) S.fresh = null; }, 1500);
+    toast(`Added ${C.money(theirs ? c : -c, true)}, ${asking(q)}`, () => act({ t: 'delete', id }));
+  },
+  'request-add'(d) { // on the number pad, with what's known filled in
+    const q = requests().find(x => x.id === d.id);
+    if (!q) return shut();
+    const t = S.db.tabs[q.tab], pair = t.kind === 'pair';
+    closeAll();
+    pad({ req: q.id, asker: q.by, head: q.by === S.db.me.id ? 'Add it' : `${One(q.by)}\u2019s request`, tab: t.id, friend: pair ? keyOf(t.members.find(m => !isMe(m))) : null, title: q.title, cat: q.cat === 'misc' ? null : q.cat, day: q.day, digits: q.cents ? C.fromCents(q.cents) : '', first: true, way: wayOf(q) });
+  },
+  'request-no'(d) {
+    const q = requests().find(x => x.id === d.id), mine = q?.by === S.db.me.id;
+    closeAll();
+    act({ t: 'request-no', id: d.id });
+    toast(mine ? 'Taken back' : `Said no. ${q ? One(q.by) : 'They'} will be told`);
+  },
   cat(d) { D.cat = D.cat === d.id ? null : d.id; markCat(D.cat); },
   'new-cat'() { ask('New category', 'Name', '', 'Add it', 'cat-save'); },
   'cat-save'() {
@@ -1558,13 +1693,18 @@ const DO = {
   'to-end'() { const box = $('.lines', cur); box.scrollTo({ top: box.scrollHeight, behavior: calm.matches ? 'auto' : 'smooth' }); },
   said(d) { // one message
     const m = S.db.messages[d.id];
-    if (m) menu(m.by === S.db.me.id ? 'Your message' : author(m), [['copy', 'Copy', 'say-copy', { id: d.id }], m.by === S.db.me.id && ['bin', 'Delete', 'unsay', { id: d.id }, 'It goes for everyone']], `${C.dayText(C.dayOf(m.at))}, ${clock(m.at)}`);
+    if (m) menu(m.by === S.db.me.id ? 'Your message' : author(m), [['copy', 'Copy', 'say-copy', { id: d.id }], m.by === S.db.me.id ? ['bin', 'Delete', 'unsay', { id: d.id }, 'It goes for everyone'] : !blocked(m.by) && ['block', `Block ${first(author(m))}`, 'block', { id: m.by, name: author(m) }]], `${C.dayText(C.dayOf(m.at))}, ${clock(m.at)}`);
   },
   async 'say-copy'(d) { const text = S.db.messages[d.id]?.body || ''; shut(); try { await navigator.clipboard.writeText(text); toast('Copied'); } catch { toast('Copying isn\u2019t allowed here'); } },
   unsay(d) { shut(); act({ t: 'unmsg', id: d.id }); },
+  'talk-add'(d) {
+    const c = talk(d.id), to = c?.trip ? { trip: d.id } : { id: d.id };
+    if (c) menu(c.trip ? c.name : `You and ${first(c.name)}`, [['plus', 'Add a tik', 'talk-tik', to, 'You know how much it was'], ['ask', 'Request a tik', 'talk-tik', { ...to, ask: 1 }, c.trip ? 'Whoever paid puts it in' : `${first(c.name)} says yes, or puts in how much`]]);
+  },
+  'talk-tik'(d) { shut(); DO.add({ ...d }); },
   'talk-menu'(d) {
     const c = talk(d.id);
-    if (c) menu(c.name, [[c.trip ? 'ticket' : 'person', 'Open the tab', 'go', { to: (c.trip ? 'trip-' : 'friend-') + d.id }], c.tabs.length && (hushed(c) ? ['bell', 'Unmute', 'mute', { id: d.id, on: '' }, 'Get told about new messages again'] : ['hush', 'Mute', 'mute', { id: d.id, on: 1 }, 'Messages still arrive, quietly']), ['help', 'Help', 'help', { id: 'chat' }]]);
+    if (c) menu(c.name, [[c.trip ? 'ticket' : 'person', 'Open the tab', 'go', { to: (c.trip ? 'trip-' : 'friend-') + d.id }], c.tabs.length && (hushed(c) ? ['bell', 'Unmute', 'mute', { id: d.id, on: '' }, 'Get told about new messages again'] : ['hush', 'Mute', 'mute', { id: d.id, on: 1 }, 'Messages still arrive, quietly']), !c.trip && ['block', `Block ${first(c.name)}`, 'block', { id: d.id }], ['help', 'Help', 'help', { id: 'chat' }]]);
   },
   mute(d) { shut(); act(...talk(d.id).tabs.map(tab => ({ t: 'mute', tab, on: !!d.on }))); toast(d.on ? 'Muted' : 'You\u2019ll get told about new messages'); },
   'ask-about'(d) {
@@ -1627,17 +1767,43 @@ const DO = {
     b.disabled = true;
     try { const why = await Store.settle3({ t: 'simple', id: Store.uuid(), undo: d.id }); closeAll(); toast(why || 'Asked them both'); } catch (e) { toast(e.message); b.disabled = false; }
   },
-  async news() {
-    const g = await guide();
-    if (!g) return toast('That needs signal the first time');
-    let stop = null;
-    S.db.flags.news = 1;
+  news() { // the latest first, and then anything they missed before that
+    const missed = !S.db.flags.news, why = deaf();
+    S.db.flags.news = Store.NEWS;
     Store.save();
     const bit = (pic, title, text) => `<div class="bit"><span class="talk">${icon(pic)}</span><p><b>${title}</b><span>${text}</span></p></div>`;
-    const s = sheet({ label: 'What\u2019s new', cls: 'whatsnew', closed: () => { stop?.(); refresh(); }, html: `${top('What\u2019s new', 'Done')}<div class="scroll">${bit('chat', 'Chat', 'Message a friend, or a whole group. Tap this at the bottom of the screen.')}${bit('sums', 'Sums', 'The number pad adds up, takes away, times and divides.')}${bit('scan', 'Receipts', 'Scan one on any tab, and pick who shares what\u2019s left.')}
-      ${bit('swap', 'Simple settle', 'When a debt goes through someone in the middle, skip them. It\u2019s in Settle up, and all three of you have to say yes.')}<div class="slot"></div></div><footer><button class="big" data-do="close">Got it</button></footer>` });
-    stop = g.relay($('.slot', s.el), g.example({ icon, calm: calm.matches }));
+    sheet({ label: 'What\u2019s new', cls: 'whatsnew', closed: refresh, html: `${top('What\u2019s new', 'Done')}<div class="scroll">
+      ${bit('ask', 'Request a tik', 'Ask a friend to put something on your tab. Leave the amount out if only they know it. Tap Add, then Request.')}
+      ${bit('bell', 'Get told about messages', why ? 'TIKIT can tell you when someone writes to you or requests a tik, even when it\u2019s closed.' : 'You\u2019re all set. TIKIT tells you when someone writes to you or requests a tik.')}
+      ${bit('block', 'Block someone', 'They can\u2019t message you, request tiks, or start a tab with you. It\u2019s in the menu on your tab with them.')}
+      ${missed ? `<h3>Also new</h3>${bit('chat', 'Chat', 'Message a friend, or a whole group. Tap this at the bottom of the screen.')}${bit('sums', 'Sums', 'The number pad adds up, takes away, times and divides.')}${bit('scan', 'Receipts', 'Scan one on any tab, and pick who shares what\u2019s left.')}${bit('swap', 'Simple settle', 'When a debt goes through someone in the middle, skip them. It\u2019s in Settle up.')}` : ''}</div>
+      <footer>${why ? `<button class="big" data-do="bell-news">${why === 'home' ? 'Put TIKIT on my Home Screen' : 'Turn on notifications'}</button><button class="soft" data-do="close">Not now</button>` : '<button class="big" data-do="close">Got it</button>'}</footer>` });
   },
+  'bell-news'() { const why = deaf(); shut(); if (why) DO['bell-fix'](); },
+  'bell-fix'() { const why = deaf(); if (why === 'home') DO['home-screen'](); else if (why === 'denied') bellHelp(); else if (why) DO['bell-on']({}); },
+  'bell-later'() { S.db.flags.quiet = Date.now(); Store.save(); refresh(); },
+
+  // Blocking
+  block(d) { // asks first, because their tab goes out of sight
+    const k = d.id, p = Store.personFor(k), name = d.name || nameOf(k), who = esc(first(name)), f = friend(k), c = f ? C.sum(f.book.rows.filter(r => f.tabs.includes(r.e.tab) && !r.paused).map(r => r.cents)) : 0, group = tabsOf('trip').some(t => t.members.some(m => keyOf(m) === k));
+    if (open.length) shut();
+    sheet({ label: 'Block', cls: 'small', html: `${top(`Block ${first(name)}?`, 'Cancel')}<div class="scroll"><p class="hint">${who} can\u2019t message you, request tiks, or start a tab with you. They aren\u2019t told.</p>
+      ${f?.tabs.length ? `<p class="hint">Your tab with them goes out of sight, and it all comes back if you unblock them.${c ? ` Nothing on it\u2019s wiped, so the ${C.money(Math.abs(c))} ${c > 0 ? 'they owe you' : 'you owe them'} still stands.` : ''}</p>` : ''}${group ? '<p class="hint">You\u2019ll both still be in any group you share.</p>' : ''}
+      <button class="big danger" data-do="block-go" data-id="${esc(k)}" data-name="${esc(name)}" data-handle="${esc(d.handle || p?.handle || '')}">Block ${who}</button></div>` });
+  },
+  'block-go'(d) {
+    closeAll();
+    act({ t: 'block', uid: d.id, on: true, name: d.name, handle: d.handle });
+    if (['friend-' + d.id, 'chat-' + d.id].includes(where())) { history.replaceState(history.state, '', '#home'); trail = ['home']; paint('pop'); }
+    toast(`${first(d.name)} is blocked`, () => DO.unblock({ id: d.id, quiet: 1 }));
+  },
+  unblock(d) {
+    const b = S.db.blocked.find(x => x.uid === d.id);
+    act({ t: 'block', uid: d.id, on: false });
+    if (open.at(-1)?.el.classList.contains('blocks')) { if (S.db.blocked.length) open.at(-1).set(blocksHtml()); else closeAll(); }
+    if (b) toast(`${first(b.name || 'They')} is unblocked`);
+  },
+  blocked() { sheet({ label: 'Blocked people', cls: 'small blocks', html: blocksHtml() }); },
 
   settle(d) { const t = S.db.tabs[d.id], s = sheet({ label: 'Settle up', cls: 'settle', html: settleHtml(t), closed: () => { watch = null; } }); watch = () => { s.set(settleHtml(t)); fillBanks(); }; fillBanks(); },
   plans(d) { plans = d.id; open.at(-1).set(settleHtml(S.db.tabs[d.tab])); fillBanks(); },
@@ -1670,7 +1836,7 @@ const DO = {
   },
   wants(d) {
     const a = S.db.asks.find(x => x.person === d.id);
-    if (a) sheet({ label: 'Share a tab', cls: 'small', html: `${top('')}<div class="scroll meet"><i class="dot huge" style="--h:${hue(a.handle)}">${esc(initials(a.name))}</i><h2>${esc(a.name)}</h2><p class="hint">@${esc(a.handle)} ${a.group ? `wants you in ${esc(a.group)}` : 'started a tab for the two of you'}. Nothing counts on your side until you accept.</p><button class="big" data-do="yes" data-id="${a.person}">Accept</button><button class="soft" data-do="no" data-id="${a.person}">No thanks</button></div>` });
+    if (a) sheet({ label: 'Share a tab', cls: 'small', html: `${top('')}<div class="scroll meet"><i class="dot huge" style="--h:${hue(a.handle)}">${esc(initials(a.name))}</i><h2>${esc(a.name)}</h2><p class="hint">@${esc(a.handle)} ${a.group ? `wants you in ${esc(a.group)}` : 'started a tab for the two of you'}. Nothing counts on your side until you accept.</p><button class="big" data-do="yes" data-id="${a.person}">Accept</button><button class="soft" data-do="no" data-id="${a.person}">No thanks</button>${a.uid ? `<button class="link again" data-do="block" data-id="${a.uid}" data-name="${esc(a.name)}" data-handle="${esc(a.handle)}">Block ${esc(first(a.name))}</button>` : ''}</div>` });
   },
   async yes(d) {
     closeAll();
@@ -1740,15 +1906,17 @@ const DO = {
   'friend-menu'(d) {
     const f = friend(d.id), p = Store.personFor(f.key), me = S.db.me.id, tabs = f.tabs.map(t => S.db.tabs[t]);
     const mine = tabs.some(t => t.by === me);
-    menu(f.name, [invited(f.id) && ['close', 'Take back the invite', 'no', { id: f.id }], tabs.length && !p.uid && !invited(f.id) && ['invite', `Invite ${f.name} to this tab`, 'invite', { id: f.key }], p.by === me && !p.uid && ['pen', 'Rename', 'rename', { id: p.id }],
-      SHARED && tabs.length && p.uid && ['phone', `${f.name} can\u2019t get in`, 'lost', { id: f.key }, 'On a new phone, or logged out'], binRow(f.tabs),
+    const off = blocked(f.key);
+    menu(f.name, [p.uid && !off && ['ask', 'Request a tik', 'talk-tik', { id: f.key, ask: 1 }], invited(f.id) && ['close', 'Take back the invite', 'no', { id: f.id }], tabs.length && !p.uid && !invited(f.id) && ['invite', `Invite ${f.name} to this tab`, 'invite', { id: f.key }], p.by === me && !p.uid && ['pen', 'Rename', 'rename', { id: p.id }],
+      SHARED && tabs.length && p.uid && ['phone', `${f.name} can\u2019t get in`, 'lost', { id: f.key }, 'On a new phone, or logged out'], binRow(f.tabs), p.uid && ['block', `${off ? 'Unblock' : 'Block'} ${first(f.name)}`, off ? 'menu-unblock' : 'block', { id: f.key }],
       tabs.length && (mine ? ['bin', 'Remove this tab', 'drop', { id: f.key, name: f.name }] : ['close', 'Leave this tab', 'drop', { id: f.key, name: f.name }]), ['help', 'Help', 'help']],
       p.uid && p.handle ? `Logs in as <b>@${esc(p.handle)}</b>` : '');
   },
+  'menu-unblock'(d) { shut(); DO.unblock(d); },
   'trip-menu'(d) {
     const t = S.db.tabs[d.id];
     if (t.example) return menu(t.name, [binRow([t.id]), ['bin', 'Remove the example', 'drop-example']]);
-    menu(t.name, [['share', 'Invite to this group', 'invite', { id: t.id }], ['invite', 'Add someone', 'trip-more', { id: t.id }], ['pen', 'Rename', 'rename', { id: t.id }], binRow([t.id]),
+    menu(t.name, [SHARED && askees(t).length && ['ask', 'Request a tik', 'talk-tik', { trip: t.id, ask: 1 }], ['share', 'Invite to this group', 'invite', { id: t.id }], ['invite', 'Add someone', 'trip-more', { id: t.id }], ['pen', 'Rename', 'rename', { id: t.id }], binRow([t.id]),
       t.by === S.db.me.id ? ['bin', 'Remove this group tab', 'drop', { id: t.id, name: t.name }] : ['close', 'Leave this group', 'drop', { id: t.id, name: t.name }], ['help', 'Help', 'help']]);
   },
   invite(d) { if (open.length) shut(); invite(d.id, d.uid); },
@@ -1760,6 +1928,7 @@ const DO = {
     if (!I) return;
     if (!r) return say(`Nobody\u2019s called @${h}. Check the spelling, or send the link`);
     if (r.self) return say('That\u2019s you');
+    if (blocked(r.id)) return say(isBlocked(r.name));
     if (S.db.tabs[I.tab].members.some(m => keyOf(m) === r.id)) return say(`${r.name} is already in this group`);
     found({ uid: r.id, name: r.name, handle: r.handle, known: r.known });
     open.at(-1).set(inviteHtml());
@@ -1835,7 +2004,7 @@ const DO = {
   'trip-save'() { const { name, ids, fresh } = T, id = newTab('trip', name.trim(), [...ids, ...fresh.map(p => p.id)], fresh.map(p => ({ id: p.id, name: p.name }))); fresh.forEach(p => askThem(p.id, p)); closeAll(); go('trip-' + id); },
   'trip-more'(d) {
     shut();
-    const t = S.db.tabs[d.id], can = friends().filter(f => !t.members.some(m => keyOf(m) === f.key));
+    const t = S.db.tabs[d.id], can = friends().filter(f => !blocked(f.key) && !t.members.some(m => keyOf(m) === f.key));
     menu('Add someone', [...can.map(f => ['person', f.name, 'trip-put', { id: t.id, who: f.id }]), ['plus', 'Someone new', 'trip-new', { id: t.id }]]);
   },
   'trip-put'(d) { shut(); act({ t: 'add', id: d.id, person: d.who }); },
@@ -1858,10 +2027,11 @@ const DO = {
   async 'bell-on'(d) {
     const gate = cur?.classList.contains('gate'), to = d.to || 'home';
     try {
-      const on = S.bell = S.db.flags.bell = !!await Store.notify(true);
+      const on = S.bell = !!await Store.notify(true);
+      if (on) S.db.flags.bell = true; else delete S.db.flags.bell; // they did want it, so it comes on by itself once the phone allows it
       Store.save();
       if (gate) arrive(to); else refresh();
-      toast(on ? 'Notifications are on' : 'To turn them on, open your iPhone\u2019s Settings, then Notifications');
+      if (on) toast('Notifications are on'); else if (!gate && Notification.permission === 'denied') bellHelp(); else toast('They\u2019re still off. You can turn them on in Settings here, any time');
     } catch { if (gate) arrive(to); toast('That didn\u2019t work. Try again from Settings in TIKIT'); }
   },
   async 'its-me'(d, b) { b.disabled = true; await Store.carryOn(...J.me); entered(); },
@@ -1990,6 +2160,7 @@ const DO = {
 };
 
 // Taking a tab away: gone for everyone if you started it, only for you if you didn't.
+const blocksHtml = () => `${top('Blocked people')}<div class="scroll"><p class="hint">They can\u2019t message you, request tiks, or start a tab with you, and they haven\u2019t been told. If you unblock someone, your tab with them comes back.</p>${S.db.blocked.map(b => `<div class="row"><i class="dot" style="--h:${hue(b.uid)}">${esc(initials(b.name || '?'))}</i><span class="txt"><b>${esc(b.name)}</b><span>${b.handle ? '@' + esc(b.handle) : ''}</span></span><button class="pill" data-do="unblock" data-id="${b.uid}">Unblock</button></div>`).join('')}</div>`;
 const ending = id => (S.db.tabs[id] ? [id] : friend(id).tabs).map(x => ({ t: S.db.tabs[x].by === S.db.me.id ? 'drop' : 'leave', id: x }));
 
 function nextMatch(s, list, stop) {
@@ -2021,7 +2192,7 @@ function markCat(id) {
 }
 
 const IN = {
-  title(el) { D.title = el.value; if (!D.cat) markCat(C.guessCat(el.value));  },
+  title(el) { D.title = el.value; if (D.ask) show(); else if (!D.cat) markCat(C.guessCat(el.value)); },
   say(el) {
     const k = where().slice(5), c = talk(k), at = c?.tabs[0] || k;
     if (el.value.trim()) S.db.drafts[at] = el.value; else delete S.db.drafts[at];
@@ -2063,7 +2234,7 @@ const IN = {
   async codephoto(el) { const f = el.files[0]; if (!f) return; try { const t = await meetIn.readPhoto(f); if (!t) toast('No code found in that photo'); else if (!opened(t)) toast('That isn\u2019t a TIKIT code'); } catch { toast('That photo wouldn\u2019t open'); } },
   mybank(el) { clearTimeout(IN.b); IN.b = setTimeout(() => el.value.trim() !== (S.db.me.bank || '') && act({ t: 'bank', bank: el.value.trim() }), 900); },
   myname(el) { clearTimeout(IN.t); IN.t = setTimeout(() => el.value.trim() && el.value.trim() !== S.db.me.name && act({ t: 'me', name: el.value.trim() }), 700); },
-  async bell(el) { const want = el.checked; try { S.bell = S.db.flags.bell = el.checked = !!await Store.notify(want); Store.save(); if (want && !el.checked) toast('Notifications are off for TIKIT in your iPhone\u2019s Settings'); } catch { el.checked = false; toast('Notifications aren\u2019t set up yet. See README on GitHub'); } }
+  async bell(el) { const want = el.checked; try { const on = S.bell = el.checked = !!await Store.notify(want); if (want && !on) delete S.db.flags.bell; else S.db.flags.bell = on; if (!want) S.db.flags.quiet = Date.now(); Store.save(); if (want && !on) bellHelp(); } catch { el.checked = false; toast('Notifications aren\u2019t set up yet. See README on GitHub'); } }
 };
 
 let pressed = false, holding = 0; // digits land the moment a finger does; the click that follows is only for keyboards and VoiceOver
@@ -2148,6 +2319,7 @@ Store.onChange(why => {
   watch?.();
   openDue();
   offer();
+  arrived();
   const id = open.at(-1)?.el.classList.contains('entry') && $('.entry [data-id]')?.dataset.id;
   if (id) loadPhoto(id);
 });
@@ -2170,6 +2342,7 @@ if (!PREVIEW) {
   });
   document.addEventListener('visibilitychange', () => { // an app on the Home Screen can stay open for days
     if (document.visibilityState !== 'visible') return;
+    if (S.db?.me.joined && S.bell !== true) Store.ring().catch(() => { }); // they may have just allowed notifications in Settings
     renew();
     if (Date.now() - looked > 12e5) { looked = Date.now(); navigator.serviceWorker?.controller?.postMessage('update'); }
   });

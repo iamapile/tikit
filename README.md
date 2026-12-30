@@ -20,7 +20,7 @@ What you owe goes on the left of the T, what your friend owes goes on the right,
 update tikit.users set admin = true where handle = 'your_username';
 ```
 
-**6. Turn on notifications (optional).** In Supabase open Edge Functions, choose "Deploy a new function", then "Via Editor". Name it `push`, replace the sample with everything from [`database/push.ts`](database/push.ts), and deploy. Then turn off JWT verification in that function's settings. Each person switches notifications on in TIKIT's Settings, from the Home Screen version.
+**6. Turn on notifications (optional).** In Supabase open Edge Functions, choose "Deploy a new function", then "Via Editor". Name it `push`, replace the sample with everything from [`database/push.ts`](database/push.ts), and deploy. Then turn off JWT verification in that function's settings. Each person then says yes to them on their own phone, from the Home Screen version.
 
 ## Getting in, and back in
 
@@ -51,6 +51,7 @@ Whoever taps the number should ask you which one you see, so nobody gets in by p
 - **Who can see what.** You see only the tabs you're in, whether that's one-on-one or a group. A one-on-one link opens what you keep under that name, so send it only to that friend. A group link opens that group and nothing else. You can switch off an old code of yours from My code.
 - **Leaving.** You can leave a tab someone else started, from its three dots. It comes off your phone, and they keep their side of it.
 - **Changes.** Each line on a tab is a tik. Whoever added a tik can change or delete it, and everyone sees what changed. Anyone else can dispute it, which pauses it until it's sorted.
+- **Requesting a tik.** For when someone else knows the amount, or you want them to say yes first. Tap Add, then Request. Say what it's for, and put in the amount if you know it. It's a dashed line on both your phones, and it doesn't count until they add it. They can change it first or say no, and you can take it back or add it yourself. In a group, ask whoever paid. If nobody answers, it goes away after two weeks.
 - **Deleted tiks.** They're off the tab and don't count, but nothing disappears without a trace. A tab with deleted tiks has "Show deleted tiks" at the end and in its three dots. It shows who deleted what and when, and whoever added one can bring it back.
 - **Simple settle.** You owe Sam $20, and Sam owes Max $20. So you pay Max, and that clears both. It's in Settle up on a friend's tab, and all three of you have to say yes before anything changes.
   - Everyone in it needs a one-on-one tab with the other two.
@@ -59,6 +60,12 @@ Whoever taps the number should ask you which one you see, so nobody gets in by p
   - Afterwards, one person can't change it. All three can agree to undo it.
   - To know who it could work for, TIKIT shows you which of your friends have a tab with each other. It never shows what's on it.
 - **Chat.** Friend tabs and group tabs have a chat once someone else has joined, from the speech bubble at the bottom. To ask about one tik, tap it, then "Ask about this". Only people on that tab can read it, and anyone who joins later sees only what's said from then on. Each chat keeps its newest 1,000 messages. Deleting a message removes the words from the database, and you can mute a chat from its three dots.
+- **Notifications.** Each phone has to say yes to them first, and iPhones only allow that from the Home Screen. TIKIT offers on the first screen, in chats and in Settings. They cover messages, requests, new tiks, disputes, interest, payments and reminders. You don't get one about a chat you've muted, or one you're looking at. If they've been switched off in the iPhone's own Settings, TIKIT shows how to switch them back on.
+- **Blocking.** It's in the three dots on a friend's tab and on your chat with them, and on an invite from someone new. They can't message you, request tiks, or start a tab with you, and they aren't told.
+  - Your tab with them goes out of sight on your phone, and stays as it is on theirs. Nothing on it is wiped, so whatever's owed still stands.
+  - Unblock them in Settings and the tab comes back, with anything they've added since. Messages they sent while they were blocked never arrive.
+  - If you're in a group together, you both stay in it, but nothing they do there sends you a notification.
+  - While someone's blocked, neither of you gets reminders about the other, and they can't see your bank number.
 - **What the database holds.** Tabs, bank numbers and chats are kept in your Supabase project. The app only shows people what's theirs, but whoever runs that project could look inside it. So don't put passwords or card numbers in a chat.
 - **Interest.** Either person on a tik can ask for interest on it, and it starts only when the other agrees on their own phone. It's added each week or month, on what's still owed. A dispute pauses it, changing the amount means agreeing again, and whoever is owed can stop it.
 - **Leaderboard.** Who tiks the least, who pays the fastest, who's the most generous. Paying back is timed from the oldest debt first, and covering something for the other person counts. Disputed tiks and interest don't count.
